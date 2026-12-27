@@ -24,8 +24,9 @@ A free TMDB key comes from <https://www.themoviedb.org/settings/api>. Two option
 - **Trakt** improves the picks a lot, so it counts double. Copy the Client ID of an app from
   <https://trakt.tv/oauth/applications> into `TRAKT_CLIENT_ID`. Trakt has reportedly limited new apps to VIP
   members since mid-2026.
-- **Simkl** is free for personal use. Create an app at <https://simkl.com/settings/developer/> and copy its
-  Client ID into `SIMKL_CLIENT_ID`. This source has automated tests, but has not been run with a real key yet.
+- **Simkl** makes a small difference on top of Trakt: it adds well-known titles and some extra anime. It is
+  free for personal use. Create an app at <https://simkl.com/settings/developer/> and copy its Client ID into
+  `SIMKL_CLIENT_ID`. Nobody has to sign in to Simkl.
 
 Any one of the three is enough to run.
 
