@@ -64,11 +64,12 @@ export function createRecommender({ sources, tmdb, cinemeta, log = console.error
       if (lists.every((l) => l.status === 'rejected')) throw new Error('All recommendation sources failed');
 
       const merged = new Map();
-      for (const list of lists) {
+      for (const [i, list] of lists.entries()) {
+        const weight = sources[i].weight ?? 1;
         (list.value ?? []).forEach((item, position) => {
           const known = merged.get(keyOf(item)) ?? { item: {}, strength: 0 };
           for (const [field, value] of Object.entries(item)) known.item[field] ??= value;
-          known.strength += RANK_HALF / (RANK_HALF + position);
+          known.strength += (weight * RANK_HALF) / (RANK_HALF + position);
           merged.set(keyOf(item), known);
         });
       }

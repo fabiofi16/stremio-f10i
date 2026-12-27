@@ -82,3 +82,10 @@ test('Simkl requests are spaced out to respect its rate limit', async () => {
   await Promise.all([1, 2, 3, 4].map((n) => simkl.recommend({ type: 'movie', imdb: `tt${n}` })));
   assert.ok(starts.at(-1) - starts[0] >= 3 * 125 - 15, `took ${starts.at(-1) - starts[0]} ms`);
 });
+
+test('a source with more weight wins a tie', async () => {
+  const source = (name, imdb, weight) => ({ name, weight, recommend: async () => [{ type: 'movie', imdb, title: name }] });
+  const recommender = createRecommender({ sources: [source('Normal', 'tt1'), source('Double', 'tt2', 2)], cinemeta: {} });
+  const items = await recommender.similar({ type: 'movie', imdb: 'tt100' }, 10);
+  assert.deepEqual(items.map((i) => i.title), ['Double', 'Normal']);
+});

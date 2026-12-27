@@ -5,6 +5,8 @@ const KIND = { movie: 'movies', series: 'shows' };
 export function createTrakt(clientId, getJson) {
   return {
     name: 'Trakt',
+    // Its lists are clearly closer to "people also watch" than TMDB's, so they count double.
+    weight: 2,
     async recommend({ type, imdb }) {
       const related = await getJson(`${API}/${KIND[type]}/${imdb}/related?extended=full&limit=40`, {
         'trakt-api-version': '2',
