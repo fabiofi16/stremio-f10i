@@ -1,24 +1,28 @@
 import { TYPES, decodeConfig } from './config.js';
+import { isListId } from './lists.js';
 
 const LIST_SIZE = 8;
 const SIMILAR_SIZE = 40;
 const FOR_YOU_SIZE = 60;
-const HOUR = 3600;
 const WEB_ORIGIN = 'https://web.stremio.com';
 // Stremio shows this id as the heading of the "Show similar" page.
 const SIMILAR = 'Similar';
 const LIKE_QUERY = /^(?:(?:movies?|shows?|series)\s+)?(?:like|similar(?:\s+to)?)\s+(.+)$/i;
 
-// Clients keep an answer for `maxAge`. A CDN in front may keep it for 6 hours, and after that still serve
-// it while fetching a new one, so the home rows load fast even when the addon has not been used for days.
-const CDN_CACHE = 's-maxage=21600, stale-while-revalidate=604800';
+const NO_CACHE = { 'cache-control': 'no-store' };
+// Clients keep an answer for an hour. A CDN in front may keep it for 6 hours, and after that serves it once
+// more while fetching a new one, so home rows load fast even when nobody used the addon for days.
+const CACHE = { 'cache-control': 'max-age=3600, s-maxage=21600, stale-while-revalidate=604800' };
+// The rows of a saved list, which can change at any time. Clients ask every time, and only the CDN may serve
+// the previous row once. A change shows up the second time the home screen is opened.
+const CACHE_SAVED_ROW = {
+  'cache-control': 'max-age=0, must-revalidate',
+  'cdn-cache-control': 'max-age=1, stale-while-revalidate=604800',
+};
 
-const json = (body, maxAge = 0, status = 200) => ({
+const json = (body, cache = NO_CACHE, status = 200) => ({
   status,
-  headers: {
-    'content-type': 'application/json; charset=utf-8',
-    'cache-control': maxAge ? `max-age=${maxAge}, ${CDN_CACHE}` : 'no-store',
-  },
+  headers: { 'content-type': 'application/json; charset=utf-8', ...cache },
   body: JSON.stringify(body),
 });
 
@@ -34,20 +38,24 @@ const toMeta = (item) => ({
   ].filter(Boolean).join('\n\n') || undefined,
 });
 
-export function buildManifest(config) {
+/** `saved` lists can change after installing, but Stremio keeps the manifest it installed. */
+export function buildManifest(config, saved = false) {
+  // Stremio hides rows that are empty, so a saved list can offer both rows from the start.
+  const rows = TYPES.filter((type) => saved || config[type].length);
   return {
     id: 'io.f10i.recommendations',
-    version: '0.1.0',
-    name: 'Similar & For You',
+    version: '0.2.0',
+    name: config.name || 'Similar & For You',
     description:
       'Shows similar titles on every movie and series page, and recommends new ones from the titles you like. ' +
       'Search for "like Inception" to get similar titles on any device.',
     types: TYPES,
     resources: ['catalog', { name: 'stream', types: TYPES, idPrefixes: ['tt'] }],
     catalogs: [
-      ...TYPES.filter((type) => config[type].length).map((type) => ({ type, id: 'for-you', name: 'For you' })),
-      // `search` is required, so this one stays off the home screen.
-      ...TYPES.map((type) => ({
+      ...rows.map((type) => ({ type, id: 'for-you', name: config.name || 'For you' })),
+      // `search` is required, so this one stays off the home screen. Someone with several lists turns it
+      // off for all but one of them, or every search result would show up once per list.
+      ...(config.detail === 'off' ? [] : TYPES).map((type) => ({
         type, id: SIMILAR, name: SIMILAR, extra: [{ name: 'search', isRequired: true }],
       })),
     ],
@@ -55,29 +63,41 @@ export function buildManifest(config) {
   };
 }
 
-export function createAddon({ recommender, cinemeta }) {
-  async function similarCatalog(type, search) {
+export function createAddon({ recommender, cinemeta, lists }) {
+  async function similarCatalog(type, search, hidden) {
     const text = search.trim();
-    if (/^tt\d+$/.test(text)) return recommender.similar({ type, imdb: text }, SIMILAR_SIZE);
+    if (/^tt\d+$/.test(text)) return recommender.similar({ type, imdb: text }, SIMILAR_SIZE, hidden);
     const wanted = text.match(LIKE_QUERY)?.[1];
     const seed = wanted && (await cinemeta.find(type, wanted));
-    return seed ? recommender.similar(seed, SIMILAR_SIZE) : [];
+    return seed ? recommender.similar(seed, SIMILAR_SIZE, hidden) : [];
   }
 
-  async function streams({ config, type, imdb, manifestUrl, origin }) {
-    if (config.detail === 'off') return [];
+  /** Entries that add this title to the list or hide it there, through the settings page. */
+  function editLinks({ config, type, imdb, addonUrl }) {
+    const name = config.name || 'For you';
+    const link = (action, title, description = 'Opens in your browser') =>
+      ({ name: title, description, externalUrl: `${addonUrl}/configure?${action}=${type}:${imdb}` });
+    if (config[type].includes(imdb)) return [link('add', `✓ In ${name}`, 'Opens your list, to remove it')];
+    if (config.hide[type].includes(imdb)) return [link('hide', `✕ Hidden from ${name}`, 'Opens your list, to undo it')];
+    return [link('add', `Add to ${name}`), link('hide', `Hide from ${name}`)];
+  }
+
+  async function streams({ config, type, imdb, addonUrl, origin }) {
+    const edit = config.add ? editLinks({ config, type, imdb, addonUrl }) : [];
+    if (config.detail === 'off') return edit;
     // A browser tab cannot follow stremio:// links; every other client can.
     const link = (path) => (origin === WEB_ORIGIN ? `${WEB_ORIGIN}/#${path}` : `stremio://${path}`);
-    const items = await recommender.similar({ type, imdb }, LIST_SIZE);
-    if (!items.length) return [];
+    const items = await recommender.similar({ type, imdb }, LIST_SIZE, config.hide[type]);
+    if (!items.length) return edit;
     const result = [];
     if (config.detail !== 'list') {
       result.push({
         name: type === 'movie' ? 'Show similar movies' : 'Show similar series',
         description: 'Opens the full list',
-        externalUrl: link(`/discover/${encodeURIComponent(manifestUrl)}/${type}/${SIMILAR}?search=${imdb}`),
+        externalUrl: link(`/discover/${encodeURIComponent(`${addonUrl}/manifest.json`)}/${type}/${SIMILAR}?search=${imdb}`),
       });
     }
+    result.push(...edit);
     if (config.detail !== 'link') {
       result.push(...items.map((item) => ({
         name: item.year ? `${item.title} (${item.year})` : item.title,
@@ -92,36 +112,40 @@ export function createAddon({ recommender, cinemeta }) {
   return async function handle({ path, baseUrl, origin }) {
     const route = path.match(/^\/(?:([\w-]+)\/)?(manifest\.json|(?:catalog|stream)\/.+\.json)$/);
     if (!route) return null;
-    const [, encoded, rest] = route;
+    const [, key, rest] = route;
+    const saved = isListId(key);
+    const cache = saved ? NO_CACHE : CACHE;
     let config;
     let resource, type, id, extra;
     try {
-      config = decodeConfig(encoded);
-      if (rest === 'manifest.json') return json(buildManifest(config), HOUR);
       [resource, type, id, extra = ''] = rest.slice(0, -'.json'.length).split('/');
       id = decodeURIComponent(id ?? '');
+      if (!saved) config = decodeConfig(key);
     } catch (error) {
-      return json({ error: error.message }, 0, 400);
+      return json({ error: error.message }, NO_CACHE, 400);
     }
-    if (!TYPES.includes(type)) return json({ error: 'Unknown type' }, 0, 404);
+    if (saved) config = await lists?.get(key);
+    if (!config) return json({ error: 'This list does not exist' }, NO_CACHE, 404);
+    if (rest === 'manifest.json') return json(buildManifest(config, saved), cache);
+    if (!TYPES.includes(type)) return json({ error: 'Unknown type' }, NO_CACHE, 404);
 
     if (resource === 'stream') {
       const [imdb] = id.split(':');
-      if (!/^tt\d+$/.test(imdb)) return json({ streams: [] }, HOUR);
-      const manifestUrl = `${baseUrl}/${encoded ? `${encoded}/` : ''}manifest.json`;
-      const response = json({ streams: await streams({ config, type, imdb, manifestUrl, origin }) }, HOUR);
+      if (!/^tt\d+$/.test(imdb)) return json({ streams: [] }, CACHE);
+      const addonUrl = key ? `${baseUrl}/${key}` : baseUrl;
+      const response = json({ streams: await streams({ config, type, imdb, addonUrl, origin }) }, cache);
       response.headers.vary = 'Origin';
       return response;
     }
     if (id === 'for-you') {
       const likes = TYPES.flatMap((t) => config[t].map((imdb) => ({ type: t, imdb })));
-      const items = likes.length ? await recommender.forLikes(likes, type, FOR_YOU_SIZE) : [];
-      return json({ metas: items.map(toMeta) }, HOUR);
+      const items = likes.length ? await recommender.forLikes(likes, type, FOR_YOU_SIZE, config.hide[type]) : [];
+      return json({ metas: items.map(toMeta) }, saved ? CACHE_SAVED_ROW : CACHE);
     }
     if (id === SIMILAR) {
       const search = new URLSearchParams(extra).get('search') ?? '';
-      return json({ metas: (await similarCatalog(type, search)).map(toMeta) }, HOUR);
+      return json({ metas: (await similarCatalog(type, search, config.hide[type])).map(toMeta) }, cache);
     }
-    return json({ error: 'Unknown catalog' }, 0, 404);
+    return json({ error: 'Unknown catalog' }, NO_CACHE, 404);
   };
 }

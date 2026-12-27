@@ -7,6 +7,9 @@ Recommends movies and series in three places:
 - **On the home screen** – "For you" rows, built from the titles you like. Each pick says why it is there.
 - **In search** – type `like Inception` or `similar to Breaking Bad`.
 
+You can make several lists, for example one per genre, each with its own name and rows. Titles you dislike can be
+hidden from a list.
+
 ## Run it
 
 Needs Node.js 22.9 or newer. There is nothing to install.
@@ -44,22 +47,49 @@ address. The repo is ready for [Vercel](https://vercel.com), whose free Hobby pl
 Use the address under "Domains" in the project. The longer address of a single deployment asks for a Vercel
 login, which Stremio cannot do. After changing a key, redeploy.
 
+### Let lists change without installing again
+
+Without a database, your picks live in the install link, so every change means installing again and removing the
+old copy. With a free [Upstash Redis](https://vercel.com/marketplace/upstash) database, a list keeps its link and
+changes arrive by themselves:
+
+1. Open <https://vercel.com/marketplace/upstash>, install it, create a **Redis** database on the free plan and
+   connect it to this project. Keep the suggested variable names.
+2. Redeploy the project, then make your lists on `/configure`. The bar at the bottom says "Saved".
+
+Upstash puts free databases to sleep after some weeks without use. Opening Stremio's home screen counts as use.
+
+### Other hosts
+
 Any other Node host works too: run `npm start` and set `PUBLIC_URL` to the address. Avoid hosts that put free
 apps to sleep, because Stremio may give up before the addon has woken up.
 
 Anyone who has the address can use a hosted addon, and that uses up your API key's limits. The key itself is
-never sent to clients.
+never sent to clients. Anyone who has the install link of a list can also change that list, so keep it to yourself.
+
+## Several lists, and changing them
+
+- **One list per genre or mood:** give each list a name on `/configure`, pick matching titles and install it. The
+  titles you pick decide what a list recommends; there is no strict genre filter.
+- **Second and later lists:** use "Make another list". It turns off similar titles and `like …` search for that list,
+  so they do not show up once per list.
+- **While browsing:** every movie and series page has "Add to <name>" and "Hide from <name>" for each list. They
+  open the settings page in your browser, which makes the change and offers "Undo".
+- **Hidden titles** stay out of that list's rows, similar titles and `like …` results. Stremio's own search and other
+  addons still show them.
+- With a database, a change shows up the second time you open the home screen. To change a list's *name* in
+  Stremio, remove it there and install it again.
 
 ## Good to know
 
-- **Your picks live in the install link**, so the server stores nothing. To change them, use "Configure" in
-  Stremio, install again, and remove the old copy.
 - **Links on the detail page depend on the app.** Addons cannot add their own section there, so similar titles
   appear in the stream list as links:
   - Stremio Web opens them in a new tab (tested).
   - The Windows app (version 5) sends links to your browser, going by its source code.
-  - Smart TV apps are reported not to support such links. The "For you" rows and `like …` search do not use them.
-- The addon cannot see what you have already watched, so it only hides the titles you picked.
+  - Smart TV apps are reported not to support such links. The "For you" rows and `like …` search do not use them,
+    but "Add to" and "Hide from" do. On a TV, change lists from your phone or computer.
+- The addon cannot see what you have already watched. It leaves out the titles you picked and the ones you hid.
+- Stremio's title search can take about 15 seconds for a title nobody searched for lately. The next time it is fast.
 
 ## How it picks
 
@@ -85,6 +115,7 @@ npm test
 | `api/index.js`, `vercel.json` | Runs it on Vercel |
 | `src/addon.js` | Stremio manifest, catalogs and streams |
 | `src/recommend.js` | Merging and ranking |
+| `src/config.js`, `src/lists.js` | A list's settings, and saving them in Redis |
 | `src/sources/` | TMDB, Trakt, Simkl |
 | `public/configure.html` | Settings page |
 

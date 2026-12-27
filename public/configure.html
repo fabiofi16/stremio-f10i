@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en" data-base-url="">
+<html lang="en" data-base-url="" data-lists="">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -19,7 +19,7 @@
   h2 { font-size: 1.125rem; margin: 2.5rem 0 .25rem; }
   p { margin: 0 0 1rem; color: var(--muted); max-width: 42rem; }
   :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
-  input[type=search] {
+  input[type=search], input[type=text] {
     width: 100%; padding: .8rem 1rem; font: inherit; color: var(--text);
     background: var(--panel); border: 1px solid var(--line); border-radius: .6rem;
   }
@@ -37,13 +37,29 @@
   }
   .card[aria-pressed=true] .poster { box-shadow: 0 0 0 3px var(--accent); }
   .card[aria-pressed=true] .badge { background: var(--accent); }
+  .item { display: flex; flex-direction: column; gap: .4rem; }
+  .item.is-hidden .poster img { opacity: .35; }
+  .hide {
+    align-self: flex-start; padding: .25rem .6rem; font: inherit; font-size: .8125rem; color: var(--muted);
+    background: none; border: 1px solid var(--line); border-radius: .4rem; cursor: pointer;
+  }
+  .hide[aria-pressed=true] { color: var(--text); border-color: var(--text); }
   .name { font-size: .875rem; line-height: 1.3; overflow-wrap: anywhere; }
   .kind { font-size: .8125rem; color: var(--muted); }
   fieldset { border: 0; padding: 0; margin: .5rem 0 0; display: grid; gap: .5rem; }
   label { display: flex; gap: .6rem; align-items: baseline; }
-  input[type=radio] { accent-color: var(--accent); }
+  input[type=radio], input[type=checkbox] { accent-color: var(--accent); }
+  a { color: inherit; }
+  .notice {
+    display: flex; flex-wrap: wrap; gap: .6rem 1rem; align-items: center; justify-content: space-between;
+    margin: 0 0 1.5rem; padding: .8rem 1rem; background: var(--panel); border: 1px solid var(--accent); border-radius: .6rem;
+  }
+  .notice[hidden] { display: none; }
+  .notice p { margin: 0; color: var(--text); }
+  .bar[inert] .button { opacity: .5; }
+  #rename-hint { margin-top: .6rem; }
+  #another { margin-top: 1.5rem; }
   footer { margin-top: 3rem; font-size: .8125rem; color: var(--muted); }
-  footer a { color: inherit; }
   .bar { position: fixed; inset: auto 0 0; background: var(--panel); border-top: 1px solid var(--line); }
   .bar div { max-width: 60rem; margin: 0 auto; padding: .8rem 1rem; display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; }
   .bar output { flex: 1 1 10rem; color: var(--muted); font-size: .9375rem; }
@@ -61,12 +77,24 @@
 </head>
 <body>
 <main>
+  <div id="notice" class="notice" role="status" hidden>
+    <p id="notice-text"></p>
+    <button id="notice-button" class="button" type="button" hidden></button>
+  </div>
+
   <h1>Similar &amp; For You</h1>
   <p>Shows similar titles on every movie and series page in Stremio. Pick some titles you like to also get
     “For you” rows on your home screen.</p>
 
+  <div id="editor">
+  <h2><label for="name">Name</label></h2>
+  <p>This becomes the row title in Stremio. Make one list per genre or mood, name each one, and install them all.</p>
+  <input id="name" type="text" maxlength="40" placeholder="For you" autocomplete="off">
+  <p id="rename-hint" hidden>If you rename a list, remove it in Stremio and install it again to see the new name there.</p>
+
   <h2><label for="search">Add movies and series you like</label></h2>
-  <p>Five to ten of each works well. Movie picks fill the movie row and series picks fill the series row.</p>
+  <p>Five to ten of each works well. Movie picks fill the movie row and series picks fill the series row.
+    Use “Hide” for titles you dislike.</p>
   <input id="search" type="search" placeholder="Search by title" autocomplete="off">
   <p id="message" role="status" hidden></p>
   <div id="results" class="grid"></div>
@@ -77,13 +105,24 @@
     <div id="picks" class="grid"></div>
   </section>
 
+  <section id="hidden-section" hidden>
+    <h2>Hidden titles</h2>
+    <p>These stay out of this list’s rows, similar titles and “like …” search results. Stremio’s own search still
+      finds them. Select a title to stop hiding it.</p>
+    <div id="hidden-titles" class="grid"></div>
+  </section>
+
   <h2 id="detail-heading">On movie and series pages</h2>
   <fieldset aria-labelledby="detail-heading">
     <label><input type="radio" name="detail" value="both" checked> List similar titles, with a link to see all</label>
     <label><input type="radio" name="detail" value="list"> Only list similar titles</label>
     <label><input type="radio" name="detail" value="link"> Only show the link</label>
-    <label><input type="radio" name="detail" value="off"> Show nothing</label>
+    <label><input type="radio" name="detail" value="off"> No similar titles, also not in search. Best for your second and later lists</label>
+    <label><input id="add" type="checkbox" checked>
+      <span>Show “Add to <span id="add-name">For you</span>” and “Hide”, to change this list while browsing</span></label>
   </fieldset>
+  <p id="another"><a href="/configure?another">Make another list</a> for a different genre or mood.</p>
+  </div>
 
   <footer>
     Data from <a href="https://www.themoviedb.org">TMDB</a>, <a href="https://trakt.tv">Trakt</a> and
@@ -92,7 +131,7 @@
   </footer>
 </main>
 
-<div class="bar"><div>
+<div class="bar" id="bar"><div>
   <output id="count"></output>
   <button class="button" id="copy" type="button">Copy link</button>
   <a class="button" id="web" target="_blank" rel="noopener">Stremio Web</a>
@@ -103,8 +142,10 @@
   const CINEMETA = 'https://v3-cinemeta.strem.io';
   const TYPES = { movie: 'Movie', series: 'Series' };
   const MAX_LIKES = 50;
+  const MAX_HIDDEN = 100;
   const $ = (id) => document.getElementById(id);
-  const picks = new Map(); // imdb id -> { id, type, name, poster, releaseInfo }
+  const picks = new Map(); // imdb id -> { id, type, name, releaseInfo }
+  const hidden = new Map(); // the same, for disliked titles
   let results = [];
 
   const getJson = async (url, signal) => {
@@ -113,30 +154,65 @@
     return res.json();
   };
 
-  function card(meta) {
-    const chosen = picks.has(meta.id);
+  /** Puts a title into `picks` or `hidden`, or takes it out. Returns what is wrong, if anything. */
+  function place(meta, target, wanted) {
+    if (!wanted) { target.delete(meta.id); return undefined; }
+    if (target === picks && picks.size >= MAX_LIKES) return `You can pick up to ${MAX_LIKES} titles. Remove one first.`;
+    if (target === hidden && hidden.size >= MAX_HIDDEN) return `You can hide up to ${MAX_HIDDEN} titles. Remove one first.`;
+    (target === picks ? hidden : picks).delete(meta.id);
+    target.set(meta.id, meta);
+    return undefined;
+  }
+
+  /** Changes the list from a button in a grid, and keeps the keyboard focus on that button. */
+  function toggle(button, meta, target) {
+    const problem = place(meta, target, !target.has(meta.id));
+    if (problem) return say(problem);
+    const grid = button.closest('.grid');
+    const kind = button.classList[0];
+    changed();
+    grid.querySelector(`[data-id="${meta.id}"] .${kind}`)?.focus();
+  }
+
+  /** A search result: select it to like it, or use the button below to hide it. */
+  function result(meta) {
+    const el = document.createElement('div');
+    el.className = hidden.has(meta.id) ? 'item is-hidden' : 'item';
+    el.dataset.id = meta.id;
+    const hide = document.createElement('button');
+    hide.type = 'button';
+    hide.className = 'hide';
+    hide.textContent = hidden.has(meta.id) ? 'Hidden' : 'Hide';
+    hide.setAttribute('aria-label', `Hide ${meta.name}`);
+    hide.setAttribute('aria-pressed', hidden.has(meta.id));
+    hide.onclick = () => toggle(hide, meta, hidden);
+    el.append(card(meta), hide);
+    return el;
+  }
+
+  const inGrid = (target) => (meta) => {
+    const el = document.createElement('div');
+    el.className = 'item';
+    el.dataset.id = meta.id;
+    el.append(card(meta, target));
+    return el;
+  };
+
+  function card(meta, target = picks) {
+    const chosen = target.has(meta.id);
     const el = document.createElement('button');
     el.type = 'button';
     el.className = 'card';
-    el.dataset.id = meta.id;
     el.setAttribute('aria-pressed', chosen);
     el.innerHTML = `<span class="poster"><img alt="" loading="lazy"><span class="badge" aria-hidden="true"></span></span>
       <span class="name"></span><span class="kind"></span>`;
     const img = el.querySelector('img');
     img.onerror = () => img.remove();
     img.src = `https://images.metahub.space/poster/small/${meta.id}/img`;
-    el.querySelector('.badge').textContent = chosen ? '✓' : '+';
+    el.querySelector('.badge').textContent = !chosen ? '+' : target === picks ? '✓' : '✕';
     el.querySelector('.name').textContent = meta.name;
     el.querySelector('.kind').textContent = [TYPES[meta.type], meta.releaseInfo].filter(Boolean).join(' · ');
-    el.onclick = () => {
-      if (!picks.delete(meta.id)) {
-        if (picks.size >= MAX_LIKES) return say(`You can pick up to ${MAX_LIKES} titles.`);
-        picks.set(meta.id, meta);
-      }
-      const grid = el.parentElement;
-      render();
-      grid.querySelector(`[data-id="${meta.id}"]`)?.focus();
-    };
+    el.onclick = () => toggle(el, meta, target);
     return el;
   }
 
@@ -145,21 +221,131 @@
     $('message').hidden = !text;
   }
 
-  function manifestUrl() {
-    const ids = (type) => [...picks.values()].filter((p) => p.type === type).map((p) => p.id);
-    const config = { movie: ids('movie'), series: ids('series'), detail: document.querySelector('[name=detail]:checked').value };
-    const encoded = btoa(JSON.stringify(config)).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
-    return `${document.documentElement.dataset.baseUrl || location.origin}/${encoded}/manifest.json`;
+  // Saved lists: when the server has a database, the install link holds only this id and every change is
+  // saved right away. Without one, the link holds the settings, so a change needs a new install.
+  const canSave = document.documentElement.dataset.lists === 'on';
+  const isListId = (text) => /^list-[\w-]{22}$/.test(text ?? '');
+  const toBase64Url = (bytes) =>
+    btoa(String.fromCharCode(...bytes)).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
+  let listId = canSave ? `list-${toBase64Url(crypto.getRandomValues(new Uint8Array(16)))}` : null;
+  let onServer = false; // whether the list exists there, so its link can be installed
+  let savedAs; // the settings the server has
+  let saving;
+  let saveFailed = false;
+  let unsaved = false;
+
+  const listName = () => $('name').value.trim() || 'For you';
+
+  function settings() {
+    const ids = (type, titles = picks) => [...titles.values()].filter((p) => p.type === type).map((p) => p.id);
+    return toBase64Url(new TextEncoder().encode(JSON.stringify({
+      name: $('name').value.trim(),
+      movie: ids('movie'),
+      series: ids('series'),
+      hide: { movie: ids('movie', hidden), series: ids('series', hidden) },
+      detail: document.querySelector('[name=detail]:checked').value,
+      add: $('add').checked,
+    })));
   }
 
-  function render() {
-    $('results').replaceChildren(...results.map(card));
-    $('picks').replaceChildren(...[...picks.values()].map(card));
-    $('picked').hidden = !picks.size;
-    $('count').textContent = picks.size === 1 ? '1 title picked' : `${picks.size} titles picked`;
+  function manifestUrl() {
+    return `${document.documentElement.dataset.baseUrl || location.origin}/${onServer ? listId : settings()}/manifest.json`;
+  }
+
+  /** Saves the newest settings. Resolves to whether that worked. */
+  function save() {
+    if (!canSave) return Promise.resolve(true);
+    saving ??= (async () => {
+      saveFailed = false;
+      try {
+        // Changes made while a save is running go out with the next round.
+        while (savedAs !== settings()) {
+          const next = settings();
+          const res = await fetch(`/${listId}/config/${next}`, { method: 'PUT', signal: AbortSignal.timeout(15000) });
+          if (!res.ok) throw new Error(res.status);
+          savedAs = next;
+          if (!onServer) history.replaceState(null, '', `/${listId}/configure`);
+          onServer = true;
+        }
+      } catch {
+        saveFailed = true;
+      }
+      saving = undefined;
+      unsaved = false;
+      renderBar();
+      return !saveFailed;
+    })();
+    return saving;
+  }
+
+  let saveTimer;
+  function changed(delay = 0) {
+    clearTimeout(saveTimer);
+    unsaved = canSave;
+    render();
+    if (canSave) saveTimer = setTimeout(save, delay);
+  }
+
+  function renderBar() {
+    $('bar').inert = unsaved; // a link used before the save is done would install something else
+    const count = picks.size === 1 ? '1 title picked' : `${picks.size} titles picked`;
+    $('count').textContent = saveFailed ? 'Not saved. Check your connection and change something to try again.'
+      : count + (onServer ? ' · Saved' : '');
     const url = manifestUrl();
     $('install').href = url.replace(/^https?:/, 'stremio:');
     $('web').href = `https://web.stremio.com/#/addons?addon=${encodeURIComponent(url)}`;
+  }
+
+  function render() {
+    $('results').replaceChildren(...results.map(result));
+    $('picks').replaceChildren(...[...picks.values()].map(inGrid(picks)));
+    $('picked').hidden = !picks.size;
+    $('hidden-titles').replaceChildren(...[...hidden.values()].map(inGrid(hidden)));
+    $('hidden-section').hidden = !hidden.size;
+    $('add-name').textContent = listName();
+    renderBar();
+  }
+
+  function notify(text, action, onclick) {
+    $('notice-text').textContent = text;
+    $('notice-button').textContent = action ?? '';
+    $('notice-button').hidden = !action;
+    $('notice-button').onclick = onclick;
+    $('notice').hidden = !text;
+  }
+
+  /**
+   * Searches movies and series. Stremio's search can take 15 seconds for a title nobody asked for lately,
+   * often for only one of the two, so whatever is there after a second is shown and the rest is added below.
+   */
+  async function search(text, cancelled) {
+    const lists = {};
+    let failed = false;
+    let first = true;
+    const signal = AbortSignal.any([cancelled, AbortSignal.timeout(30000)]);
+    const show = () => {
+      if (cancelled.aborted) return;
+      const { movie = [], series = [] } = lists;
+      // Alternate movies and series, so the best match of each comes first.
+      const found = movie.flatMap((m, i) => [m, series[i]]).concat(series.slice(movie.length)).filter(Boolean);
+      if (first) results = [];
+      first = false;
+      results.push(...found.filter((m) => !results.some((r) => r.id === m.id)));
+      const done = Object.keys(lists).length === Object.keys(TYPES).length;
+      say(!done ? 'Searching…'
+        : failed ? 'Search did not answer completely. Try again in a moment.'
+        : results.length ? '' : `Nothing found for “${text}”.`);
+      render();
+    };
+    say('Searching…');
+    const jobs = Object.keys(TYPES).map(async (type) => {
+      const url = `${CINEMETA}/catalog/${type}/top/search=${encodeURIComponent(text)}.json`;
+      const { metas } = await getJson(url, signal).catch(() => { failed = true; return {}; });
+      lists[type] = (metas ?? []).filter((m) => /^tt\d+$/.test(m.id)).slice(0, 6);
+    });
+    await Promise.race([Promise.all(jobs), new Promise((resolve) => { setTimeout(resolve, 1000); })]);
+    show();
+    if (Object.keys(lists).length < jobs.length) for (const job of jobs) job.then(show);
   }
 
   let pending;
@@ -169,25 +355,14 @@
     pending?.abort();
     const text = $('search').value.trim();
     if (text.length < 2) { results = []; say(''); return render(); }
-    timer = setTimeout(async () => {
-      const { signal } = (pending = new AbortController());
-      try {
-        const found = await Promise.all(Object.keys(TYPES).map((type) =>
-          getJson(`${CINEMETA}/catalog/${type}/top/search=${encodeURIComponent(text)}.json`, signal)));
-        const lists = found.map((r) => (r.metas ?? []).filter((m) => /^tt\d+$/.test(m.id)).slice(0, 6));
-        // Alternate movies and series, so the best match of each comes first.
-        results = lists[0].flatMap((m, i) => [m, lists[1][i]]).concat(lists[1].slice(lists[0].length)).filter(Boolean);
-        say(results.length ? '' : `Nothing found for “${text}”.`);
-      } catch (error) {
-        if (error.name === 'AbortError') return;
-        results = [];
-        say('Search is not reachable right now. Try again in a moment.');
-      }
-      render();
+    timer = setTimeout(() => {
+      pending = new AbortController();
+      search(text, pending.signal);
     }, 250);
   };
 
-  for (const radio of document.querySelectorAll('[name=detail]')) radio.onchange = render;
+  for (const input of document.querySelectorAll('[name=detail], #add')) input.onchange = () => changed();
+  $('name').oninput = () => changed(500);
 
   $('copy').onclick = async () => {
     try {
@@ -199,32 +374,90 @@
     }
   };
 
-  // Opened from Stremio's "Configure" button: the current settings are in the path.
+  const loadMeta = async ({ id, type }) => {
+    const { meta } = await getJson(`${CINEMETA}/meta/${type}/${id}.json`);
+    return { id, type, name: meta?.name ?? id, releaseInfo: meta?.releaseInfo };
+  };
+
+  /** Loads the settings named in the path, if any. Throws when they exist but cannot be loaded. */
+  async function loadSettings(key) {
+    if (!isListId(key)) return JSON.parse(new TextDecoder().decode(
+      Uint8Array.from(atob(key.replaceAll('-', '+').replaceAll('_', '/')), (c) => c.charCodeAt(0))));
+    const res = await fetch(`/${key}/config.json`);
+    if (res.status === 404) return null;
+    if (!res.ok) throw new Error(res.status);
+    return res.json();
+  }
+
+  // Opened from Stremio's "Configure" button.
   async function restore() {
-    const encoded = location.pathname.match(/^\/([\w-]+)\/configure/)?.[1];
-    if (!encoded) return;
-    let config;
-    try {
-      config = JSON.parse(atob(encoded.replaceAll('-', '+').replaceAll('_', '/')));
-    } catch {
-      return say('The settings in this link could not be read, so this starts empty.');
-    }
-    say('Installing again adds a second copy. Remove the old one in Stremio’s addon list afterwards.');
+    const key = location.pathname.match(/^\/([\w-]+)\/configure/)?.[1];
+    if (!key) return;
+    const config = await loadSettings(key);
+    if (isListId(key) && canSave) listId = key;
+    if (!config) return notify('This list was not found. If you pick titles now, they are saved to it again.');
+    $('name').value = config.name ?? '';
+    $('add').checked = config.add !== false;
     const radio = [...document.querySelectorAll('[name=detail]')].find((r) => r.value === config.detail);
     if (radio) radio.checked = true;
     for (const type of Object.keys(TYPES)) {
-      for (const id of config[type] ?? []) if (/^tt\d+$/.test(id)) picks.set(id, { id, type, name: id });
+      for (const [ids, target] of [[config[type], picks], [config.hide?.[type], hidden]]) {
+        for (const id of ids ?? []) if (/^tt\d+$/.test(id)) target.set(id, { id, type, name: id });
+      }
     }
-    render();
-    await Promise.allSettled([...picks.values()].map(async ({ id, type }) => {
-      const { meta } = await getJson(`${CINEMETA}/meta/${type}/${id}.json`);
-      if (meta?.name && picks.has(id)) picks.set(id, { id, type, name: meta.name, releaseInfo: meta.releaseInfo });
-    }));
-    render();
+    if (isListId(key)) {
+      onServer = true;
+      savedAs = settings();
+      $('rename-hint').hidden = false;
+    } else {
+      notify('Installing again adds a second copy. Remove the old one in Stremio’s addon list afterwards.');
+    }
+    Promise.allSettled([...picks.values(), ...hidden.values()].map(async (title) => {
+      const meta = await loadMeta(title);
+      for (const target of [picks, hidden]) if (target.has(title.id)) target.set(title.id, meta);
+    })).then(render);
   }
 
-  render();
-  restore();
+  // Opened from an "Add to ..." or "Hide from ..." entry in Stremio.
+  async function changeFromLink(target, text) {
+    const [, type, id] = text.match(/^(movie|series):(tt\d+)$/) ?? [];
+    if (!id) return;
+    history.replaceState(null, '', location.pathname); // so that a reload does not do it again
+    const title = await loadMeta({ id, type }).catch(() => ({ id, type, name: 'This title' }));
+    const wasSaved = onServer;
+    const words = target === picks
+      ? { there: 'is already in', done: 'Added', to: 'to', undone: 'Removed', from: 'from', undo: 'Remove' }
+      : { there: 'is already hidden from', done: 'Hid', to: 'from', undone: 'No longer hiding', from: 'from', undo: 'Stop hiding' };
+
+    const change = async (wanted) => {
+      const problem = place(title, target, wanted);
+      if (problem) return notify(problem);
+      changed();
+      clearTimeout(saveTimer);
+      if (!(await save())) return notify(`Your change for ${title.name} was not saved.`, 'Try again', () => change(wanted));
+      const done = wanted ? `${words.done} ${title.name} ${words.to} ${listName()}.`
+        : `${words.undone} ${title.name} ${words.from} ${listName()}.`;
+      const next = canSave && wasSaved ? 'You can go back to Stremio.'
+        : 'Install the list again to use it, then remove the old copy in Stremio’s addon list.';
+      notify(`${done} ${next}`, 'Undo', () => change(!wanted));
+    };
+    if (target.has(id)) return notify(`${title.name} ${words.there} ${listName()}.`, words.undo, () => change(false));
+    await change(true);
+  }
+
+  const query = new URLSearchParams(location.search);
+  if (query.has('another')) document.querySelector('[name=detail][value=off]').checked = true;
+  $('editor').hidden = $('bar').hidden = true;
+  try {
+    await restore();
+    $('editor').hidden = $('bar').hidden = false;
+    render();
+    await changeFromLink(picks, query.get('add') ?? '');
+    await changeFromLink(hidden, query.get('hide') ?? '');
+  } catch {
+    // Showing an empty list here could overwrite the real one.
+    notify('Your list could not be loaded.', 'Try again', () => location.reload());
+  }
 </script>
 </body>
 </html>

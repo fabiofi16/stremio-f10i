@@ -78,30 +78,44 @@ export function createRecommender({ sources, tmdb, cinemeta, log = console.error
         .sort((a, b) => b.strength - a.strength);
     });
 
-  /** Stremio needs IMDb ids, which TMDB only gives one title at a time. */
+  async function withImdbId(entry) {
+    const { item } = entry;
+    if (item.imdb) return entry;
+    if (!tmdb) return null;
+    const imdb = await cachedIds(keyOf(item), () => tmdb.imdbId(item)).catch(() => undefined);
+    return imdb ? { ...entry, item: { ...item, imdb } } : null;
+  }
+
+  /**
+   * The first `limit` entries with an IMDb id, which Stremio needs, leaving out the ids in `exclude`.
+   * TMDB only gives these ids one title at a time, so this asks for no more than it takes.
+   */
   async function withImdbIds(entries, exclude, limit) {
-    const resolved = await mapLimit(entries, 15, async (entry) => {
-      const { item } = entry;
-      if (item.imdb) return entry;
-      if (!tmdb) return null;
-      const imdb = await cachedIds(keyOf(item), () => tmdb.imdbId(item)).catch(() => undefined);
-      return imdb ? { ...entry, item: { ...item, imdb } } : null;
-    });
     const seen = new Set(exclude);
-    return resolved
-      .filter((entry) => entry && !seen.has(entry.item.imdb) && seen.add(entry.item.imdb))
-      .slice(0, limit);
+    const found = [];
+    let next = 0;
+    while (found.length < limit && next < entries.length) {
+      const batch = entries.slice(next, next + limit - found.length + 5);
+      next += batch.length;
+      for (const entry of await mapLimit(batch, 15, withImdbId)) {
+        if (!entry || seen.has(entry.item.imdb)) continue;
+        seen.add(entry.item.imdb);
+        found.push(entry);
+      }
+    }
+    return found.slice(0, limit);
   }
 
   return {
-    async similar(seed, limit) {
+    /** Titles like one title. Ids in `hidden` are left out. */
+    async similar(seed, limit, hidden = []) {
       const entries = (await neighbours(seed)).filter((n) => n.item.type === seed.type);
-      const found = await withImdbIds(entries.slice(0, limit + 5), [seed.imdb], limit);
+      const found = await withImdbIds(entries, [seed.imdb, ...hidden], limit);
       return found.map(({ item }) => item);
     },
 
     /** Recommendations of one type, from everything liked. Each comes with `because`: title names. */
-    async forLikes(likes, type, limit) {
+    async forLikes(likes, type, limit, hidden = []) {
       const perSeed = await mapLimit(likes, 5, async (seed) => {
         const [list, tmdbId] = await Promise.all([
           neighbours(seed).catch(() => null),
@@ -125,8 +139,8 @@ export function createRecommender({ sources, tmdb, cinemeta, log = console.error
         }
       }
 
-      const ranked = rank([...candidates.values()], limit + 10);
-      const found = await withImdbIds(ranked, likes.map((l) => l.imdb), limit);
+      const ranked = rank([...candidates.values()], limit + 10 + hidden.length);
+      const found = await withImdbIds(ranked, [...likes.map((l) => l.imdb), ...hidden], limit);
       const titles = new Map(await mapLimit(likes, 5, async (seed) => [
         seed, await cachedIds(`title:${seed.imdb}`, () => cinemeta.title(seed)).catch(() => undefined),
       ]));

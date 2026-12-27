@@ -1,10 +1,10 @@
 const TIMEOUT_MS = 8000;
 const MAX_ENTRIES = 20000;
 
-export async function getJson(url, headers = {}) {
+export async function getJson(url, headers = {}, timeoutMs = TIMEOUT_MS) {
   const res = await fetch(url, {
     headers: { accept: 'application/json', 'user-agent': 'stremio-f10i/0.1', ...headers },
-    signal: AbortSignal.timeout(TIMEOUT_MS),
+    signal: AbortSignal.timeout(timeoutMs),
   });
   if (res.status === 404) return null;
   // Only the host is reported: the query string can hold an API key.

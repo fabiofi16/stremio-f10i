@@ -2,6 +2,8 @@ import { readFile } from 'node:fs/promises';
 import { getJson } from './http.js';
 import { createAddon } from './addon.js';
 import { createCinemeta } from './cinemeta.js';
+import { decodeConfig } from './config.js';
+import { createLists, isListId } from './lists.js';
 import { createRecommender } from './recommend.js';
 import { createTmdb } from './sources/tmdb.js';
 import { createTrakt } from './sources/trakt.js';
@@ -30,14 +32,43 @@ export async function createApp(env) {
 
   const publicUrl = publicUrlOf(env);
   const cinemeta = createCinemeta(getJson);
-  const handle = createAddon({ recommender: createRecommender({ sources, tmdb, cinemeta }), cinemeta });
+  const lists = createLists(env);
+  const handle = createAddon({ recommender: createRecommender({ sources, tmdb, cinemeta }), cinemeta, lists });
   const template = await readFile(new URL('../public/configure.html', import.meta.url), 'utf8');
-  const configurePage = template.replace('data-base-url=""', () => `data-base-url="${publicUrl ?? ''}"`);
+  const configurePage = template
+    .replace('data-base-url=""', () => `data-base-url="${publicUrl ?? ''}"`)
+    .replace('data-lists=""', () => `data-lists="${lists ? 'on' : ''}"`);
 
   function baseUrlOf(req) {
     if (publicUrl) return publicUrl;
     const protocol = req.headers['x-forwarded-proto']?.split(',')[0] ?? 'http';
     return `${protocol}://${req.headers.host}`;
+  }
+
+  /**
+   * Reads and saves a list for the settings page: GET /{id}/config.json and PUT /{id}/config/{settings}.
+   * The settings travel in the path, packed the same way as in an install URL.
+   */
+  async function listApi(method, path) {
+    const [, id, encoded] = path.match(/^\/([\w-]+)\/config(?:\.json|\/([\w-]+))$/) ?? [];
+    if (!lists || !isListId(id) || method !== (encoded ? 'PUT' : 'GET')) return null;
+    const answer = (status, body) => ({
+      status,
+      headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+      body: JSON.stringify(body),
+    });
+    if (!encoded) {
+      const config = await lists.get(id);
+      return config ? answer(200, config) : answer(404, { error: 'This list does not exist' });
+    }
+    let config;
+    try {
+      config = decodeConfig(encoded);
+    } catch (error) {
+      return answer(400, { error: error.message });
+    }
+    await lists.set(id, config);
+    return answer(200, config);
   }
 
   async function respond(req) {
@@ -46,7 +77,7 @@ export async function createApp(env) {
     if (/^\/(?:[\w-]+\/)?configure\/?$/.test(path)) {
       return { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' }, body: configurePage };
     }
-    const answer = await handle({ path, baseUrl: baseUrlOf(req), origin: req.headers.origin });
+    const answer = (await listApi(req.method, path)) ?? await handle({ path, baseUrl: baseUrlOf(req), origin: req.headers.origin });
     return answer ?? { status: 404, headers: { 'content-type': 'text/plain' }, body: 'Not found' };
   }
 
@@ -62,5 +93,5 @@ export async function createApp(env) {
     res.end(answer.body);
   }
 
-  return { onRequest, publicUrl, sourceNames: sources.map((s) => s.name) };
+  return { onRequest, publicUrl, savesLists: Boolean(lists), sourceNames: sources.map((s) => s.name) };
 }

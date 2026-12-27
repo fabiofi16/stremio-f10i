@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createAddon } from '../src/addon.js';
 import { createCinemeta } from '../src/cinemeta.js';
-import { encodeConfig } from '../src/config.js';
+import { decodeConfig, encodeConfig } from '../src/config.js';
 import { createRecommender } from '../src/recommend.js';
 
 const INCEPTION = 'tt1375666';
@@ -10,7 +10,7 @@ const names = { tt1: 'Liked One', tt2: 'Liked Two', [INCEPTION]: 'Inception' };
 
 const item = (n, extra = {}) => ({ type: 'movie', imdb: `tt${n}`, title: `Movie ${n}`, year: 2000, ...extra });
 
-function setup(lists, { tmdb } = {}) {
+function setup(lists, { tmdb, saved } = {}) {
   const calls = [];
   const source = {
     name: 'Fake',
@@ -25,7 +25,7 @@ function setup(lists, { tmdb } = {}) {
     find: async (type, query) => (type === 'movie' && query.toLowerCase() === 'inception' ? { type, imdb: INCEPTION } : undefined),
   };
   const recommender = createRecommender({ sources: [source], tmdb, cinemeta, log: () => {} });
-  const handle = createAddon({ recommender, cinemeta });
+  const handle = createAddon({ recommender, cinemeta, lists: saved });
   const get = async (path, origin) => {
     const res = await handle({ path, baseUrl: 'https://addon.test', origin });
     return { ...res, body: JSON.parse(res.body) };
@@ -33,7 +33,7 @@ function setup(lists, { tmdb } = {}) {
   return { get, handle, calls };
 }
 
-const withConfig = (config, rest) => `/${encodeConfig({ movie: [], series: [], detail: 'both', ...config })}/${rest}`;
+const withConfig = (config, rest) => `/${encodeConfig({ movie: [], series: [], detail: 'both', add: false, ...config })}/${rest}`;
 
 test('manifest only has "For you" rows for types with liked titles', async () => {
   const { get } = setup({});
@@ -57,13 +57,13 @@ test('the detail page lists similar titles and links to the full grid', async ()
 
 test('Stremio Web gets web links', async () => {
   const { get } = setup({ [INCEPTION]: [item(10)] });
-  const { body } = await get(`/stream/movie/${INCEPTION}.json`, 'https://web.stremio.com');
+  const { body } = await get(withConfig({}, `stream/movie/${INCEPTION}.json`), 'https://web.stremio.com');
   assert.equal(body.streams[1].externalUrl, 'https://web.stremio.com/#/detail/movie/tt10');
 });
 
 test('an episode shows titles similar to its series', async () => {
   const { get } = setup({ tt1: [item(20, { type: 'series' }), item(21)] });
-  const { body } = await get('/stream/series/tt1%3A2%3A3.json');
+  const { body } = await get(withConfig({}, 'stream/series/tt1%3A2%3A3.json'));
   assert.deepEqual(body.streams.map((s) => s.name), ['Show similar series', 'Movie 20 (2000)']);
 });
 
@@ -71,6 +71,66 @@ test('the detail setting is respected', async () => {
   const { get } = setup({ [INCEPTION]: [item(10)] });
   const count = async (detail) => (await get(withConfig({ detail }, `stream/movie/${INCEPTION}.json`))).body.streams.length;
   assert.deepEqual([await count('both'), await count('list'), await count('link'), await count('off')], [2, 1, 1, 0]);
+});
+
+test('a list can be named, and "off" keeps it out of search', async () => {
+  const { get } = setup({});
+  const { body } = await get(withConfig({ name: '  Sci-Fi \n& Más 🚀 ', movie: ['tt1'], detail: 'off' }, 'manifest.json'));
+  assert.equal(body.name, 'Sci-Fi & Más 🚀');
+  assert.deepEqual(body.catalogs, [{ type: 'movie', id: 'for-you', name: 'Sci-Fi & Más 🚀' }]);
+});
+
+test('hidden titles stay out of rows, similar titles and search', async () => {
+  const { get } = setup({ tt1: [item(10), item(11)], [INCEPTION]: [item(10), item(11), item(12)] });
+  const ids = async (config, path) => (await get(withConfig(config, path))).body.metas.map((m) => m.id);
+  const hide = { movie: ['tt10'] };
+  assert.deepEqual(await ids({ movie: ['tt1'], hide }, 'catalog/movie/for-you.json'), ['tt11']);
+  assert.deepEqual(await ids({ hide }, 'catalog/movie/Similar/search=like%20inception.json'), ['tt11', 'tt12']);
+  const { body } = await get(withConfig({ hide, detail: 'list' }, `stream/movie/${INCEPTION}.json`));
+  assert.deepEqual(body.streams.map((s) => s.name), ['Movie 11 (2000)', 'Movie 12 (2000)']);
+});
+
+test('hiding titles does not shorten the list, also when their ids come from TMDB', async () => {
+  const tmdb = { findId: async () => undefined, imdbId: async ({ tmdb: id }) => `tt${id}` };
+  const many = Array.from({ length: 60 }, (_, i) => ({ type: 'movie', tmdb: 100 + i, title: `T${i}` }));
+  const { get } = setup({ [INCEPTION]: many }, { tmdb });
+  const hide = { movie: many.slice(0, 20).map((m) => `tt${m.tmdb}`) };
+  const { body } = await get(withConfig({ hide, detail: 'list' }, `stream/movie/${INCEPTION}.json`));
+  assert.deepEqual(body.streams.map((s) => s.name), many.slice(20, 28).map((m) => m.title));
+});
+
+test('every page can offer to add its title to the list', async () => {
+  const { get, calls } = setup({});
+  const config = { name: 'Sci-Fi', movie: ['tt1'], hide: { movie: ['tt2'] }, detail: 'off', add: true };
+  const streams = async (id) => (await get(withConfig(config, `stream/${id}.json`))).body.streams;
+  const url = `https://addon.test${withConfig(config, 'configure')}`;
+  assert.deepEqual((await streams('series/tt5%3A1%3A2')).map((s) => [s.name, s.externalUrl]),
+    [['Add to Sci-Fi', `${url}?add=series:tt5`], ['Hide from Sci-Fi', `${url}?hide=series:tt5`]]);
+  assert.deepEqual((await streams('movie/tt1')).map((s) => s.name), ['✓ In Sci-Fi']);
+  assert.deepEqual((await streams('movie/tt2')).map((s) => s.name), ['✕ Hidden from Sci-Fi']);
+  assert.deepEqual(calls, []);
+});
+
+test('a saved list can change behind the same link', async () => {
+  const id = `list-${'a'.repeat(22)}`;
+  const store = new Map([[id, decodeConfig(encodeConfig({ name: 'Sci-Fi' }))]]);
+  const { get } = setup({ tt1: [item(10)] }, { saved: { get: async (key) => store.get(key) ?? null } });
+  const { body, headers } = await get(`/${id}/manifest.json`);
+  assert.deepEqual(body.catalogs.slice(0, 2).map((c) => `${c.type}/${c.name}`), ['movie/Sci-Fi', 'series/Sci-Fi']);
+  assert.equal(headers['cache-control'], 'no-store');
+  const row = async () => (await get(`/${id}/catalog/movie/for-you.json`)).body.metas.map((m) => m.id);
+  assert.deepEqual(await row(), []);
+  store.get(id).movie.push('tt1');
+  assert.deepEqual(await row(), ['tt10']);
+  assert.equal((await get(`/list-${'b'.repeat(22)}/manifest.json`)).status, 404);
+  // A page must show "In Sci-Fi" right after adding, so only the slower rows may be cached, and only by a CDN.
+  assert.equal((await get(`/${id}/stream/movie/tt1.json`)).headers['cache-control'], 'no-store');
+  assert.match((await get(`/${id}/catalog/movie/for-you.json`)).headers['cache-control'], /^max-age=0/);
+});
+
+test('a database that is down is an error, not "bad request"', async () => {
+  const { handle } = setup({}, { saved: { get: async () => { throw new TypeError('fetch failed'); } } });
+  await assert.rejects(handle({ path: `/list-${'a'.repeat(22)}/manifest.json`, baseUrl: '' }), /fetch failed/);
 });
 
 test('search understands "like <title>" and ids, and stays quiet otherwise', async () => {
@@ -120,6 +180,7 @@ test('bad requests are rejected', async () => {
   assert.equal((await get('/stream/channel/tt1.json')).status, 404);
   assert.equal((await get('/stream/movie/%E0%A4%A.json')).status, 400);
   assert.equal((await get(withConfig({ movie: Array.from({ length: 51 }, (_, i) => `tt${i}`) }, 'manifest.json'))).status, 400);
+  assert.equal((await get(withConfig({ hide: { movie: Array.from({ length: 101 }, (_, i) => `tt${i}`) } }, 'manifest.json'))).status, 400);
   assert.deepEqual((await get('/stream/movie/kitsu%3A1.json')).body.streams, []);
   assert.equal(await handle({ path: '/other', baseUrl: '' }), null);
 });
