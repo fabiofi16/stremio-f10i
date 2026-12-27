@@ -71,3 +71,14 @@ test('Trakt and Simkl answers are read correctly', async () => {
   }));
   assert.deepEqual((await simkl.recommend({ type: 'series', imdb: 'tt1' })).map((i) => [i.type, i.tmdb]), [['series', 6], ['movie', 7]]);
 });
+
+test('Simkl requests are spaced out to respect its rate limit', async () => {
+  const starts = [];
+  const simkl = createSimkl('id', async (url, headers) => {
+    starts.push(performance.now());
+    assert.equal(headers['simkl-api-key'], 'id');
+    return null;
+  });
+  await Promise.all([1, 2, 3, 4].map((n) => simkl.recommend({ type: 'movie', imdb: `tt${n}` })));
+  assert.ok(starts.at(-1) - starts[0] >= 3 * 125 - 15, `took ${starts.at(-1) - starts[0]} ms`);
+});

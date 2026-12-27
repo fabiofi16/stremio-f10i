@@ -18,9 +18,15 @@ npm start
 
 Open <http://127.0.0.1:7000/configure>, pick titles you like, and install.
 
-A free TMDB key comes from <https://www.themoviedb.org/settings/api>. Trakt and Simkl are optional extra
-sources; both are based on what people watch, so they sharpen the "people also like" side. Any one of the
-three is enough to run.
+A free TMDB key comes from <https://www.themoviedb.org/settings/api>. Two optional sources add what their
+users recommend or watch, which is closer to "people also like":
+
+- **Simkl** is free for personal use. Create an app at <https://simkl.com/settings/developer/> and copy its
+  Client ID into `SIMKL_CLIENT_ID`.
+- **Trakt** only lets VIP members create the app that gives you a key.
+
+Any one of the three is enough to run. The Trakt and Simkl sources have automated tests, but have not been
+run with a real key yet.
 
 ### On your phone or TV
 
