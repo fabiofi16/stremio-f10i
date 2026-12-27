@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-base-url="">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -149,7 +149,7 @@
     const ids = (type) => [...picks.values()].filter((p) => p.type === type).map((p) => p.id);
     const config = { movie: ids('movie'), series: ids('series'), detail: document.querySelector('[name=detail]:checked').value };
     const encoded = btoa(JSON.stringify(config)).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
-    return `${location.origin}/${encoded}/manifest.json`;
+    return `${document.documentElement.dataset.baseUrl || location.origin}/${encoded}/manifest.json`;
   }
 
   function render() {

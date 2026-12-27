@@ -9,11 +9,15 @@ const WEB_ORIGIN = 'https://web.stremio.com';
 const SIMILAR = 'Similar';
 const LIKE_QUERY = /^(?:(?:movies?|shows?|series)\s+)?(?:like|similar(?:\s+to)?)\s+(.+)$/i;
 
+// Clients keep an answer for `maxAge`. A CDN in front may keep it for 6 hours, and after that still serve
+// it while fetching a new one, so the home rows load fast even when the addon has not been used for days.
+const CDN_CACHE = 's-maxage=21600, stale-while-revalidate=604800';
+
 const json = (body, maxAge = 0, status = 200) => ({
   status,
   headers: {
     'content-type': 'application/json; charset=utf-8',
-    'cache-control': maxAge ? `max-age=${maxAge}` : 'no-store',
+    'cache-control': maxAge ? `max-age=${maxAge}, ${CDN_CACHE}` : 'no-store',
   },
   body: JSON.stringify(body),
 });

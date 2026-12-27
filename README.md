@@ -30,10 +30,22 @@ A free TMDB key comes from <https://www.themoviedb.org/settings/api>. Two option
 
 Any one of the three is enough to run.
 
-### On your phone or TV
+## Host it, for your phone and TV
 
-`127.0.0.1` only works for Stremio on the same computer. For other devices, run the addon on any Node host
-with **HTTPS** (Stremio requires it) and set `PUBLIC_URL` to its address.
+`127.0.0.1` only works for Stremio on the same computer. Other devices need the addon at a public **HTTPS**
+address. The repo is ready for [Vercel](https://vercel.com), whose free Hobby plan is enough for personal use:
+
+1. Sign in to Vercel with GitHub, open <https://vercel.com/new> and import this repository.
+2. Pick a project name. It usually becomes the address: `https://<name>.vercel.app`.
+3. Under "Environment Variables", add `TMDB_API_KEY`, plus `TRAKT_CLIENT_ID` and `SIMKL_CLIENT_ID` if you have
+   them. Leave everything else as it is and deploy.
+4. Open `https://<your address>/configure`, pick titles you like, and install.
+
+Use the address under "Domains" in the project. The longer address of a single deployment asks for a Vercel
+login, which Stremio cannot do. After changing a key, redeploy.
+
+Any other Node host works too: run `npm start` and set `PUBLIC_URL` to the address. Avoid hosts that put free
+apps to sleep, because Stremio may give up before the addon has woken up.
 
 Anyone who has the address can use a hosted addon, and that uses up your API key's limits. The key itself is
 never sent to clients.
@@ -68,7 +80,9 @@ npm test
 
 | File | What it does |
 | --- | --- |
-| `src/server.js` | HTTP server and setup |
+| `src/app.js` | Setup and request handling |
+| `src/server.js` | Runs it as a normal server |
+| `api/index.js`, `vercel.json` | Runs it on Vercel |
 | `src/addon.js` | Stremio manifest, catalogs and streams |
 | `src/recommend.js` | Merging and ranking |
 | `src/sources/` | TMDB, Trakt, Simkl |
