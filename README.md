@@ -1,0 +1,70 @@
+# Similar & For You – a Stremio addon
+
+Recommends movies and series in three places:
+
+- **On every movie and series page** – a list of similar titles, plus "Show similar movies", which opens
+  them all as a poster grid.
+- **On the home screen** – "For you" rows, built from the titles you like. Each pick says why it is there.
+- **In search** – type `like Inception` or `similar to Breaking Bad`.
+
+## Run it
+
+Needs Node.js 22.9 or newer. There is nothing to install.
+
+```bash
+cp .env.example .env    # then add your TMDB_API_KEY
+npm start
+```
+
+Open <http://127.0.0.1:7000/configure>, pick titles you like, and install.
+
+A free TMDB key comes from <https://www.themoviedb.org/settings/api>. Trakt and Simkl are optional extra
+sources; both are based on what people watch, so they sharpen the "people also like" side. Any one of the
+three is enough to run.
+
+### On your phone or TV
+
+`127.0.0.1` only works for Stremio on the same computer. For other devices, run the addon on any Node host
+with **HTTPS** (Stremio requires it) and set `PUBLIC_URL` to its address.
+
+Anyone who has the address can use a hosted addon, and that uses up your API key's limits. The key itself is
+never sent to clients.
+
+## Good to know
+
+- **Your picks live in the install link**, so the server stores nothing. To change them, use "Configure" in
+  Stremio, install again, and remove the old copy.
+- **Links on the detail page depend on the app.** Addons cannot add their own section there, so similar titles
+  appear in the stream list as links:
+  - Stremio Web opens them in a new tab (tested).
+  - The Windows app (version 5) sends links to your browser, going by its source code.
+  - Smart TV apps are reported not to support such links. The "For you" rows and `like …` search do not use them.
+- The addon cannot see what you have already watched, so it only hides the titles you picked.
+
+## How it picks
+
+1. Each source is asked what goes with each title you like: TMDB recommendations, Trakt related titles and
+   Simkl user recommendations.
+2. A suggestion scores higher when it is near the top of a list, comes from several sources, belongs to
+   several of your titles, and is well rated by many people.
+3. The row is filled one title at a time. Each pick makes the next one *for the same reason* worth less, so a
+   single favourite cannot take over.
+
+The numbers behind this are at the top of `src/recommend.js`.
+
+## Development
+
+```bash
+npm test
+```
+
+| File | What it does |
+| --- | --- |
+| `src/server.js` | HTTP server and setup |
+| `src/addon.js` | Stremio manifest, catalogs and streams |
+| `src/recommend.js` | Merging and ranking |
+| `src/sources/` | TMDB, Trakt, Simkl |
+| `public/configure.html` | Settings page |
+
+This product uses the TMDB API but is not endorsed or certified by TMDB. TMDB's free key is for
+non-commercial use.

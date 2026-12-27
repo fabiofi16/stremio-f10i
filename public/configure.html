@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Similar &amp; For You – Stremio addon</title>
+<style>
+  :root {
+    --bg: #100f1c; --panel: #1b1930; --line: #34305a; --text: #f1effa; --muted: #aaa5c8;
+    --accent: #7b5bf5; --accent-text: #fff; --focus: #ffd166;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  main { max-width: 60rem; margin: 0 auto; padding: 2.5rem 1rem 9rem; }
+  h1 { font-size: 1.75rem; line-height: 1.2; margin: 0 0 .5rem; }
+  h2 { font-size: 1.125rem; margin: 2.5rem 0 .25rem; }
+  p { margin: 0 0 1rem; color: var(--muted); max-width: 42rem; }
+  :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+  input[type=search] {
+    width: 100%; padding: .8rem 1rem; font: inherit; color: var(--text);
+    background: var(--panel); border: 1px solid var(--line); border-radius: .6rem;
+  }
+  input::placeholder { color: var(--muted); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(7.5rem, 1fr)); gap: 1rem; margin-top: 1rem; }
+  .card {
+    display: flex; flex-direction: column; gap: .4rem; padding: 0; text-align: left;
+    font: inherit; color: inherit; background: none; border: 0; border-radius: .5rem; cursor: pointer;
+  }
+  .poster { position: relative; aspect-ratio: 2 / 3; border-radius: .5rem; overflow: hidden; background: var(--panel); }
+  .poster img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .badge {
+    position: absolute; right: .4rem; top: .4rem; width: 1.75rem; height: 1.75rem; border-radius: 50%;
+    display: grid; place-items: center; background: rgb(16 15 28 / .85); font-weight: 700; line-height: 1;
+  }
+  .card[aria-pressed=true] .poster { box-shadow: 0 0 0 3px var(--accent); }
+  .card[aria-pressed=true] .badge { background: var(--accent); }
+  .name { font-size: .875rem; line-height: 1.3; overflow-wrap: anywhere; }
+  .kind { font-size: .8125rem; color: var(--muted); }
+  fieldset { border: 0; padding: 0; margin: .5rem 0 0; display: grid; gap: .5rem; }
+  label { display: flex; gap: .6rem; align-items: baseline; }
+  input[type=radio] { accent-color: var(--accent); }
+  footer { margin-top: 3rem; font-size: .8125rem; color: var(--muted); }
+  footer a { color: inherit; }
+  .bar { position: fixed; inset: auto 0 0; background: var(--panel); border-top: 1px solid var(--line); }
+  .bar div { max-width: 60rem; margin: 0 auto; padding: .8rem 1rem; display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; }
+  .bar output { flex: 1 1 10rem; color: var(--muted); font-size: .9375rem; }
+  .button {
+    padding: .6rem 1rem; border-radius: .6rem; border: 1px solid var(--line); background: none;
+    color: var(--text); font: inherit; text-decoration: none; cursor: pointer; white-space: nowrap;
+  }
+  .button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); font-weight: 600; }
+  @media (max-width: 40rem) {
+    .bar div { gap: .5rem; padding: .6rem 1rem; }
+    .bar output { flex-basis: 100%; }
+    .button { flex: 1 1 auto; padding: .55rem .6rem; font-size: .875rem; text-align: center; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <h1>Similar &amp; For You</h1>
+  <p>Shows similar titles on every movie and series page in Stremio. Pick some titles you like to also get
+    “For you” rows on your home screen.</p>
+
+  <h2><label for="search">Add movies and series you like</label></h2>
+  <p>Five to ten of each works well. Movie picks fill the movie row and series picks fill the series row.</p>
+  <input id="search" type="search" placeholder="Search by title" autocomplete="off">
+  <p id="message" role="status" hidden></p>
+  <div id="results" class="grid"></div>
+
+  <section id="picked" hidden>
+    <h2>Your picks</h2>
+    <p>Select a title to remove it.</p>
+    <div id="picks" class="grid"></div>
+  </section>
+
+  <h2 id="detail-heading">On movie and series pages</h2>
+  <fieldset aria-labelledby="detail-heading">
+    <label><input type="radio" name="detail" value="both" checked> List similar titles, with a link to see all</label>
+    <label><input type="radio" name="detail" value="list"> Only list similar titles</label>
+    <label><input type="radio" name="detail" value="link"> Only show the link</label>
+    <label><input type="radio" name="detail" value="off"> Show nothing</label>
+  </fieldset>
+
+  <footer>
+    Data from <a href="https://www.themoviedb.org">TMDB</a>, <a href="https://trakt.tv">Trakt</a> and
+    <a href="https://simkl.com">Simkl</a>, depending on what the server is set up with. This product uses the
+    TMDB API but is not endorsed or certified by TMDB.
+  </footer>
+</main>
+
+<div class="bar"><div>
+  <output id="count"></output>
+  <button class="button" id="copy" type="button">Copy link</button>
+  <a class="button" id="web" target="_blank" rel="noopener">Stremio Web</a>
+  <a class="button primary" id="install">Install in Stremio</a>
+</div></div>
+
+<script type="module">
+  const CINEMETA = 'https://v3-cinemeta.strem.io';
+  const TYPES = { movie: 'Movie', series: 'Series' };
+  const MAX_LIKES = 50;
+  const $ = (id) => document.getElementById(id);
+  const picks = new Map(); // imdb id -> { id, type, name, poster, releaseInfo }
+  let results = [];
+
+  const getJson = async (url, signal) => {
+    const res = await fetch(url, { signal });
+    if (!res.ok) throw new Error(res.status);
+    return res.json();
+  };
+
+  function card(meta) {
+    const chosen = picks.has(meta.id);
+    const el = document.createElement('button');
+    el.type = 'button';
+    el.className = 'card';
+    el.dataset.id = meta.id;
+    el.setAttribute('aria-pressed', chosen);
+    el.innerHTML = `<span class="poster"><img alt="" loading="lazy"><span class="badge" aria-hidden="true"></span></span>
+      <span class="name"></span><span class="kind"></span>`;
+    const img = el.querySelector('img');
+    img.onerror = () => img.remove();
+    img.src = `https://images.metahub.space/poster/small/${meta.id}/img`;
+    el.querySelector('.badge').textContent = chosen ? '✓' : '+';
+    el.querySelector('.name').textContent = meta.name;
+    el.querySelector('.kind').textContent = [TYPES[meta.type], meta.releaseInfo].filter(Boolean).join(' · ');
+    el.onclick = () => {
+      if (!picks.delete(meta.id)) {
+        if (picks.size >= MAX_LIKES) return say(`You can pick up to ${MAX_LIKES} titles.`);
+        picks.set(meta.id, meta);
+      }
+      const grid = el.parentElement;
+      render();
+      grid.querySelector(`[data-id="${meta.id}"]`)?.focus();
+    };
+    return el;
+  }
+
+  function say(text) {
+    $('message').textContent = text;
+    $('message').hidden = !text;
+  }
+
+  function manifestUrl() {
+    const ids = (type) => [...picks.values()].filter((p) => p.type === type).map((p) => p.id);
+    const config = { movie: ids('movie'), series: ids('series'), detail: document.querySelector('[name=detail]:checked').value };
+    const encoded = btoa(JSON.stringify(config)).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
+    return `${location.origin}/${encoded}/manifest.json`;
+  }
+
+  function render() {
+    $('results').replaceChildren(...results.map(card));
+    $('picks').replaceChildren(...[...picks.values()].map(card));
+    $('picked').hidden = !picks.size;
+    $('count').textContent = picks.size === 1 ? '1 title picked' : `${picks.size} titles picked`;
+    const url = manifestUrl();
+    $('install').href = url.replace(/^https?:/, 'stremio:');
+    $('web').href = `https://web.stremio.com/#/addons?addon=${encodeURIComponent(url)}`;
+  }
+
+  let pending;
+  let timer;
+  $('search').oninput = () => {
+    clearTimeout(timer);
+    pending?.abort();
+    const text = $('search').value.trim();
+    if (text.length < 2) { results = []; say(''); return render(); }
+    timer = setTimeout(async () => {
+      const { signal } = (pending = new AbortController());
+      try {
+        const found = await Promise.all(Object.keys(TYPES).map((type) =>
+          getJson(`${CINEMETA}/catalog/${type}/top/search=${encodeURIComponent(text)}.json`, signal)));
+        const lists = found.map((r) => (r.metas ?? []).filter((m) => /^tt\d+$/.test(m.id)).slice(0, 6));
+        // Alternate movies and series, so the best match of each comes first.
+        results = lists[0].flatMap((m, i) => [m, lists[1][i]]).concat(lists[1].slice(lists[0].length)).filter(Boolean);
+        say(results.length ? '' : `Nothing found for “${text}”.`);
+      } catch (error) {
+        if (error.name === 'AbortError') return;
+        results = [];
+        say('Search is not reachable right now. Try again in a moment.');
+      }
+      render();
+    }, 250);
+  };
+
+  for (const radio of document.querySelectorAll('[name=detail]')) radio.onchange = render;
+
+  $('copy').onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(manifestUrl());
+      $('copy').textContent = 'Copied';
+      setTimeout(() => { $('copy').textContent = 'Copy link'; }, 1500);
+    } catch {
+      prompt('Copy this link', manifestUrl());
+    }
+  };
+
+  // Opened from Stremio's "Configure" button: the current settings are in the path.
+  async function restore() {
+    const encoded = location.pathname.match(/^\/([\w-]+)\/configure/)?.[1];
+    if (!encoded) return;
+    let config;
+    try {
+      config = JSON.parse(atob(encoded.replaceAll('-', '+').replaceAll('_', '/')));
+    } catch {
+      return say('The settings in this link could not be read, so this starts empty.');
+    }
+    say('Installing again adds a second copy. Remove the old one in Stremio’s addon list afterwards.');
+    const radio = [...document.querySelectorAll('[name=detail]')].find((r) => r.value === config.detail);
+    if (radio) radio.checked = true;
+    for (const type of Object.keys(TYPES)) {
+      for (const id of config[type] ?? []) if (/^tt\d+$/.test(id)) picks.set(id, { id, type, name: id });
+    }
+    render();
+    await Promise.allSettled([...picks.values()].map(async ({ id, type }) => {
+      const { meta } = await getJson(`${CINEMETA}/meta/${type}/${id}.json`);
+      if (meta?.name && picks.has(id)) picks.set(id, { id, type, name: meta.name, releaseInfo: meta.releaseInfo });
+    }));
+    render();
+  }
+
+  render();
+  restore();
+</script>
+</body>
+</html>
