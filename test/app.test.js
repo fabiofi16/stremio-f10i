@@ -75,9 +75,59 @@ test('the settings page can save and read lists', async (t) => {
   assert.equal((await request({ ...env, KV_REST_API_TOKEN: 'wrong' }, `/${id}/manifest.json`)).status, 502);
 });
 
+test('playing a TV entry changes the list and answers with a video', async (t) => {
+  const env = await fakeRedis(t);
+  const id = `list-${'a'.repeat(22)}`;
+  const save = (config) => request(env, `/${id}/config/${encodeConfig(config)}`, { method: 'PUT' });
+  const read = async () => JSON.parse((await request(env, `/${id}/config.json`)).body);
+  const play = (what, options) => request(env, `/${id}/tv/${what}.mp4`, options);
+  assert.equal((await play('add/movie/tt5')).status, 404, 'a list that does not exist');
+
+  await save({ name: 'Sci-Fi', movie: ['tt1'], series: ['tt5'], detail: 'off' });
+  const video = await play('add/movie/tt5');
+  assert.deepEqual([video.status, video.headers['content-type'], video.headers['cache-control']], [200, 'video/mp4', 'no-store']);
+  assert.equal(video.body.toString('latin1', 4, 8), 'ftyp');
+  await play('add/movie/tt5', { headers: { range: 'bytes=100-' } });
+  const added = await read();
+  assert.deepEqual([added.name, added.movie, added.series, added.detail], ['Sci-Fi', ['tt1', 'tt5'], ['tt5'], 'off']);
+
+  await play('hide/movie/tt5');
+  assert.deepEqual([(await read()).movie, (await read()).hide.movie], [['tt1'], ['tt5']]);
+  await play('add/movie/tt5');
+  assert.deepEqual([(await read()).movie, (await read()).hide.movie], [['tt1', 'tt5'], []]);
+  await play('clear/movie/tt5', { method: 'HEAD' });
+  assert.deepEqual((await read()).movie, ['tt1', 'tt5'], 'only looking at a video changes nothing');
+  await play('clear/movie/tt5');
+  assert.deepEqual((await read()).movie, ['tt1']);
+
+  await save({ movie: Array.from({ length: 50 }, (_, i) => `tt${i + 100}`) });
+  assert.equal((await play('add/movie/tt5')).status, 409, 'a full list');
+  assert.equal((await play('add/movie/tt100')).status, 200, 'already there');
+  assert.equal((await play('add/channel/tt5')).status, 404);
+  assert.equal((await play('add/movie/tt5', { method: 'POST' })).status, 404);
+  assert.equal((await request({ ...env, KV_REST_API_TOKEN: 'wrong' }, `/${id}/tv/add/movie/tt5.mp4`)).status, 502);
+});
+
+test('players can ask for a part of the video', async (t) => {
+  const env = await fakeRedis(t);
+  const id = `list-${'a'.repeat(22)}`;
+  await request(env, `/${id}/config/${encodeConfig({})}`, { method: 'PUT' });
+  const part = (range) => request(env, `/${id}/tv/clear/movie/tt5.mp4`, { headers: { range } });
+  const { body: whole } = await part();
+  const total = whole.length;
+  const middle = await part('bytes=10-19');
+  assert.deepEqual([middle.status, middle.headers['content-range'], middle.headers['content-length']], [206, `bytes 10-19/${total}`, 10]);
+  assert.deepEqual(middle.body, whole.subarray(10, 20));
+  assert.equal((await part('bytes=0-')).headers['content-range'], `bytes 0-${total - 1}/${total}`);
+  assert.equal((await part(`bytes=10-${total + 50}`)).headers['content-range'], `bytes 10-${total - 1}/${total}`);
+  assert.equal((await part(`bytes=${total}-`)).status, 416);
+  assert.equal((await part('bytes=-5')).status, 200, 'other forms get the whole video');
+});
+
 test('without a database, lists are not offered', async () => {
   const id = `list-${'a'.repeat(22)}`;
   assert.match((await request({}, '/configure')).body, /data-lists=""/);
   assert.equal((await request({}, `/${id}/config/${encodeConfig({})}`, { method: 'PUT' })).status, 404);
   assert.equal((await request({}, `/${id}/manifest.json`)).status, 404);
+  assert.equal((await request({}, `/${id}/tv/add/movie/tt5.mp4`)).status, 404);
 });

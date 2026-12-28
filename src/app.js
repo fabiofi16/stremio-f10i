@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { getJson } from './http.js';
 import { createAddon } from './addon.js';
 import { createCinemeta } from './cinemeta.js';
-import { decodeConfig } from './config.js';
+import { decodeConfig, moveTitle, placeOf } from './config.js';
 import { createLists, isListId } from './lists.js';
 import { createRecommender } from './recommend.js';
 import { createTmdb } from './sources/tmdb.js';
@@ -17,6 +17,21 @@ export function publicUrlOf(env) {
     return `https://${env.VERCEL_PROJECT_PRODUCTION_URL}`;
   }
   return undefined;
+}
+
+/** Answers with a video, or the part of it that the player asks for. */
+function videoAnswer(video, range) {
+  const headers = { 'content-type': 'video/mp4', 'accept-ranges': 'bytes', 'cache-control': 'no-store' };
+  const [, from, to] = /^bytes=(\d+)-(\d*)$/.exec(range ?? '') ?? [];
+  if (!from) return { status: 200, headers: { ...headers, 'content-length': video.length }, body: video };
+  const start = Number(from);
+  const end = Math.min(to ? Number(to) : Infinity, video.length - 1);
+  if (start > end) return { status: 416, headers: { ...headers, 'content-range': `bytes */${video.length}` }, body: '' };
+  return {
+    status: 206,
+    headers: { ...headers, 'content-range': `bytes ${start}-${end}/${video.length}`, 'content-length': end - start + 1 },
+    body: video.subarray(start, end + 1),
+  };
 }
 
 /** Builds the (req, res) handler for the whole site. Throws when no recommendation source is set up. */
@@ -35,6 +50,11 @@ export async function createApp(env) {
   const lists = createLists(env);
   const handle = createAddon({ recommender: createRecommender({ sources, tmdb, cinemeta }), cinemeta, lists });
   const template = await readFile(new URL('../public/configure.html', import.meta.url), 'utf8');
+  const readVideo = (name) => readFile(new URL(`../public/${name}`, import.meta.url));
+  // Stremio treats these as watching the title. A movie gets a short video: one that was seen to the end does not
+  // show up under "Continue watching". For an episode that would start the next one and mark this one as watched, so
+  // series get the same picture for 3 hours. That is longer than an episode, which also keeps the place in it.
+  const savedVideos = { movie: await readVideo('saved-movie.mp4'), series: await readVideo('saved-series.mp4') };
   const configurePage = template
     .replace('data-base-url=""', () => `data-base-url="${publicUrl ?? ''}"`)
     .replace('data-lists=""', () => `data-lists="${lists ? 'on' : ''}"`);
@@ -71,13 +91,42 @@ export async function createApp(env) {
     return answer(200, config);
   }
 
+  /**
+   * Changes a list from a TV: GET /{id}/tv/{add|hide|clear}/{type}/{imdb}.mp4 answers with a video that says "Saved".
+   * Players ask for a video several times, so each address says where the title should end up. When the change
+   * fails there is no video, and the player shows an error.
+   */
+  async function tvChange(req, path) {
+    const [, id, place, type, imdb] =
+      path.match(/^\/([\w-]+)\/tv\/(add|hide|clear)\/(movie|series)\/(tt\d{1,12})\.mp4$/) ?? [];
+    if (!lists || !isListId(id) || !['GET', 'HEAD'].includes(req.method)) return null;
+    if (req.method === 'GET') {
+      const failed = (status, body) =>
+        ({ status, headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' }, body });
+      const config = await lists.get(id);
+      if (!config) return failed(404, 'This list does not exist');
+      if (placeOf(config, type, imdb) !== place) {
+        let changed;
+        try {
+          changed = moveTitle(config, place, type, imdb);
+        } catch (error) {
+          return failed(409, error.message);
+        }
+        await lists.set(id, changed);
+      }
+    }
+    return videoAnswer(savedVideos[type], req.headers.range);
+  }
+
   async function respond(req) {
     const path = req.url.split('?')[0];
     if (path === '/') return { status: 302, headers: { location: '/configure' } };
     if (/^\/(?:[\w-]+\/)?configure\/?$/.test(path)) {
       return { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' }, body: configurePage };
     }
-    const answer = (await listApi(req.method, path)) ?? await handle({ path, baseUrl: baseUrlOf(req), origin: req.headers.origin });
+    const { origin, 'user-agent': userAgent } = req.headers;
+    const answer = (await listApi(req.method, path)) ?? (await tvChange(req, path))
+      ?? await handle({ path, baseUrl: baseUrlOf(req), origin, userAgent });
     return answer ?? { status: 404, headers: { 'content-type': 'text/plain' }, body: 'Not found' };
   }
 

@@ -1,4 +1,4 @@
-import { TYPES, decodeConfig } from './config.js';
+import { TYPES, decodeConfig, placeOf } from './config.js';
 import { isListId } from './lists.js';
 
 const LIST_SIZE = 8;
@@ -7,6 +7,8 @@ const FOR_YOU_SIZE = 60;
 const WEB_ORIGIN = 'https://web.stremio.com';
 // Stremio shows this id as the heading of the "Show similar" page.
 const SIMILAR = 'Similar';
+// Samsung's TV app has "Tizen" in its user agent, and the other TV brands have "SmartTV".
+const TV = /Tizen|smart-?tv/i;
 const LIKE_QUERY = /^(?:(?:movies?|shows?|series)\s+)?(?:like|similar(?:\s+to)?)\s+(.+)$/i;
 
 const NO_CACHE = { 'cache-control': 'no-store' };
@@ -44,7 +46,7 @@ export function buildManifest(config, saved = false) {
   const rows = TYPES.filter((type) => saved || config[type].length);
   return {
     id: 'io.f10i.recommendations',
-    version: '0.2.0',
+    version: '0.3.0',
     name: config.name || 'Similar & For You',
     description:
       'Shows similar titles on every movie and series page, and recommends new ones from the titles you like. ' +
@@ -72,18 +74,32 @@ export function createAddon({ recommender, cinemeta, lists }) {
     return seed ? recommender.similar(seed, SIMILAR_SIZE, hidden) : [];
   }
 
-  /** Entries that add this title to the list or hide it there, through the settings page. */
-  function editLinks({ config, type, imdb, addonUrl }) {
+  /**
+   * Entries that add this title to the list or hide it there. They open the settings page, except on TVs: those
+   * cannot open links, so there an entry is a video that makes the change when it starts (see tvChange in app.js).
+   */
+  function editEntries({ config, type, imdb, addonUrl, onTv }) {
     const name = config.name || 'For you';
+    const place = placeOf(config, type, imdb);
+    if (onTv) {
+      const entry = (to, title, description) =>
+        ({ name: title, description, url: `${addonUrl}/tv/${to}/${type}/${imdb}.mp4` });
+      if (place === 'add') return [entry('clear', `✓ In ${name}`, 'Select to remove it')];
+      if (place === 'hide') return [entry('clear', `✕ Hidden from ${name}`, 'Select to stop hiding it')];
+      return [
+        entry('add', `Add to ${name}`, 'Shows “Saved” when it is done'),
+        entry('hide', `Hide from ${name}`, 'Shows “Saved” when it is done'),
+      ];
+    }
     const link = (action, title, description = 'Opens in your browser') =>
       ({ name: title, description, externalUrl: `${addonUrl}/configure?${action}=${type}:${imdb}` });
-    if (config[type].includes(imdb)) return [link('add', `✓ In ${name}`, 'Opens your list, to remove it')];
-    if (config.hide[type].includes(imdb)) return [link('hide', `✕ Hidden from ${name}`, 'Opens your list, to undo it')];
+    if (place === 'add') return [link('add', `✓ In ${name}`, 'Opens your list, to remove it')];
+    if (place === 'hide') return [link('hide', `✕ Hidden from ${name}`, 'Opens your list, to undo it')];
     return [link('add', `Add to ${name}`), link('hide', `Hide from ${name}`)];
   }
 
-  async function streams({ config, type, imdb, addonUrl, origin }) {
-    const edit = config.add ? editLinks({ config, type, imdb, addonUrl }) : [];
+  async function streams({ config, type, imdb, addonUrl, origin, onTv }) {
+    const edit = config.add ? editEntries({ config, type, imdb, addonUrl, onTv }) : [];
     if (config.detail === 'off') return edit;
     // A browser tab cannot follow stremio:// links; every other client can.
     const link = (path) => (origin === WEB_ORIGIN ? `${WEB_ORIGIN}/#${path}` : `stremio://${path}`);
@@ -109,7 +125,7 @@ export function createAddon({ recommender, cinemeta, lists }) {
   }
 
   /** Answers one addon request, or returns null when the path is not an addon path. */
-  return async function handle({ path, baseUrl, origin }) {
+  return async function handle({ path, baseUrl, origin, userAgent }) {
     const route = path.match(/^\/(?:([\w-]+)\/)?(manifest\.json|(?:catalog|stream)\/.+\.json)$/);
     if (!route) return null;
     const [, key, rest] = route;
@@ -133,7 +149,9 @@ export function createAddon({ recommender, cinemeta, lists }) {
       const [imdb] = id.split(':');
       if (!/^tt\d+$/.test(imdb)) return json({ streams: [] }, CACHE);
       const addonUrl = key ? `${baseUrl}/${key}` : baseUrl;
-      const response = json({ streams: await streams({ config, type, imdb, addonUrl, origin }) }, cache);
+      // Only a saved list can change on the server. Its answers are not cached, so they may differ per device.
+      const onTv = saved && TV.test(userAgent);
+      const response = json({ streams: await streams({ config, type, imdb, addonUrl, origin, onTv }) }, cache);
       response.headers.vary = 'Origin';
       return response;
     }

@@ -44,4 +44,20 @@ export function decodeConfig(encoded) {
   return cleanConfig(raw);
 }
 
+/** Where a title is in a list: 'add' when liked, 'hide' when hidden, 'clear' when neither. */
+export function placeOf(config, type, imdb) {
+  if (config[type].includes(imdb)) return 'add';
+  return config.hide[type].includes(imdb) ? 'hide' : 'clear';
+}
+
+/** The settings with a title moved to one of the places above. Throws when that place is full. */
+export function moveTitle(config, place, type, imdb) {
+  const without = (ids) => ids.filter((id) => id !== imdb);
+  return cleanConfig({
+    ...config,
+    [type]: [...without(config[type]), ...(place === 'add' ? [imdb] : [])],
+    hide: { ...config.hide, [type]: [...without(config.hide[type]), ...(place === 'hide' ? [imdb] : [])] },
+  });
+}
+
 export const encodeConfig = (config) => Buffer.from(JSON.stringify(config)).toString('base64url');

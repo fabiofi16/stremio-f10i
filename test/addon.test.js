@@ -26,8 +26,8 @@ function setup(lists, { tmdb, saved } = {}) {
   };
   const recommender = createRecommender({ sources: [source], tmdb, cinemeta, log: () => {} });
   const handle = createAddon({ recommender, cinemeta, lists: saved });
-  const get = async (path, origin) => {
-    const res = await handle({ path, baseUrl: 'https://addon.test', origin });
+  const get = async (path, origin, userAgent) => {
+    const res = await handle({ path, baseUrl: 'https://addon.test', origin, userAgent });
     return { ...res, body: JSON.parse(res.body) };
   };
   return { get, handle, calls };
@@ -109,6 +109,27 @@ test('every page can offer to add its title to the list', async () => {
   assert.deepEqual((await streams('movie/tt1')).map((s) => s.name), ['✓ In Sci-Fi']);
   assert.deepEqual((await streams('movie/tt2')).map((s) => s.name), ['✕ Hidden from Sci-Fi']);
   assert.deepEqual(calls, []);
+});
+
+test('on a TV, a saved list gets entries that play instead of links', async () => {
+  const id = `list-${'a'.repeat(22)}`;
+  const config = decodeConfig(encodeConfig({ name: 'Sci-Fi', movie: ['tt1'], hide: { movie: ['tt2'] }, detail: 'off' }));
+  const { get } = setup({}, { saved: { get: async () => config } });
+  const SAMSUNG = 'Mozilla/5.0 (SMART-TV; LINUX; Tizen 6.5) AppleWebKit/537.36 (KHTML, like Gecko) 85.0.4183.93/6.5 TV Safari/537.36';
+  const LG = 'Mozilla/5.0 (Web0S; Linux/SmartTV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/87.0.4280.88 Safari/537.36';
+  const PHONE = 'Mozilla/5.0 (Linux; Android 14; SM-S921B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36';
+  const streams = async (path, userAgent) => (await get(path, undefined, userAgent)).body.streams.map((s) => [s.name, s.url]);
+  const url = `https://addon.test/${id}/tv`;
+  for (const tv of [SAMSUNG, LG]) {
+    assert.deepEqual(await streams(`/${id}/stream/series/tt5%3A1%3A2.json`, tv),
+      [['Add to Sci-Fi', `${url}/add/series/tt5.mp4`], ['Hide from Sci-Fi', `${url}/hide/series/tt5.mp4`]]);
+    assert.deepEqual(await streams(`/${id}/stream/movie/tt1.json`, tv), [['✓ In Sci-Fi', `${url}/clear/movie/tt1.mp4`]]);
+    assert.deepEqual(await streams(`/${id}/stream/movie/tt2.json`, tv), [['✕ Hidden from Sci-Fi', `${url}/clear/movie/tt2.mp4`]]);
+  }
+  assert.deepEqual(await streams(`/${id}/stream/movie/tt5.json`, PHONE), [['Add to Sci-Fi', undefined], ['Hide from Sci-Fi', undefined]]);
+  // Settings inside the link cannot be changed from a TV.
+  assert.deepEqual(await streams(withConfig({ add: true, detail: 'off' }, 'stream/movie/tt5.json'), SAMSUNG),
+    [['Add to For you', undefined], ['Hide from For you', undefined]]);
 });
 
 test('a saved list can change behind the same link', async () => {

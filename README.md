@@ -74,11 +74,29 @@ never sent to clients. Anyone who has the install link of a list can also change
 - **Second and later lists:** use "Make another list". It turns off similar titles and `like …` search for that list,
   so they do not show up once per list.
 - **While browsing:** every movie and series page has "Add to <name>" and "Hide from <name>" for each list. They
-  open the settings page in your browser, which makes the change and offers "Undo".
+  open the settings page in your browser, which makes the change and offers "Undo". On a TV they work without a
+  browser, see below.
 - **Hidden titles** stay out of that list's rows, similar titles and `like …` results. Stremio's own search and other
   addons still show them.
 - With a database, a change shows up the second time you open the home screen. To change a list's *name* in
   Stremio, remove it there and install it again.
+
+### On a TV
+
+TV apps cannot open links, so on Samsung, LG and other smart TVs "Add to" and "Hide from" are short videos instead.
+Selecting one makes the change and shows "Saved". Go back, and the entry reads "✓ In <name>" or "✕ Hidden from <name>";
+select that to undo it.
+
+- This needs a list that is saved in the [database](#let-lists-change-without-installing-again). Its install link
+  contains `/list-`. For other lists the TV still shows links that do nothing.
+- An error instead of "Saved" means that nothing changed, for example because the list is full (50 liked or 100
+  hidden titles).
+- Stremio thinks you watched something. Going by its source code, a movie is marked as watched, or lands in
+  "Continue watching" if you leave before the video ends. A series lands in "Continue watching", but no episode
+  is marked as watched.
+- If the settings page is still open somewhere, reload it before you change anything there. It would otherwise
+  overwrite what you did on the TV.
+- Android TV has a different app, which still gets the links. How it handles them is not tested.
 
 ## Good to know
 
@@ -87,7 +105,7 @@ never sent to clients. Anyone who has the install link of a list can also change
   - Stremio Web opens them in a new tab (tested).
   - The Windows app (version 5) sends links to your browser, going by its source code.
   - Smart TV apps are reported not to support such links. The "For you" rows and `like …` search do not use them,
-    but "Add to" and "Hide from" do. On a TV, change lists from your phone or computer.
+    and neither do "Add to" and "Hide from" on a saved list.
 - The addon cannot see what you have already watched. It leaves out the titles you picked and the ones you hid.
 - Stremio's title search can take about 15 seconds for a title nobody searched for lately. The next time it is fast.
 
@@ -118,6 +136,7 @@ npm test
 | `src/config.js`, `src/lists.js` | A list's settings, and saving them in Redis |
 | `src/sources/` | TMDB, Trakt, Simkl |
 | `public/configure.html` | Settings page |
+| `public/saved-*.mp4` | What a TV shows after "Add to" or "Hide from" |
 
 This product uses the TMDB API but is not endorsed or certified by TMDB. TMDB's free key is for
 non-commercial use.

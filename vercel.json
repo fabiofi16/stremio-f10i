@@ -3,6 +3,6 @@
   "framework": null,
   "rewrites": [{ "source": "/(.*)", "destination": "/api" }],
   "functions": {
-    "api/index.js": { "includeFiles": "public/configure.html", "maxDuration": 30 }
+    "api/index.js": { "includeFiles": "public/*", "maxDuration": 30 }
   }
 }
