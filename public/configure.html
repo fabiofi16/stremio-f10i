@@ -295,29 +295,34 @@
     return `${document.documentElement.dataset.baseUrl || location.origin}/${onServer ? listId : settings()}/manifest.json`;
   }
 
+  async function sendSettings() {
+    saveFailed = false;
+    try {
+      // Changes made while a save is running go out with the next round.
+      while (savedAs !== settings()) {
+        const next = settings();
+        const res = await fetch(`/${listId}/config/${next}`, { method: 'PUT', signal: AbortSignal.timeout(15000) });
+        if (!res.ok) throw new Error(res.status);
+        savedAs = next;
+        if (!onServer) history.replaceState(null, '', `/${listId}/configure`);
+        onServer = true;
+      }
+    } catch {
+      saveFailed = true;
+    }
+    return !saveFailed;
+  }
+
   /** Saves the newest settings. Resolves to whether that worked. */
   function save() {
     if (!canSave) return Promise.resolve(true);
-    saving ??= (async () => {
-      saveFailed = false;
-      try {
-        // Changes made while a save is running go out with the next round.
-        while (savedAs !== settings()) {
-          const next = settings();
-          const res = await fetch(`/${listId}/config/${next}`, { method: 'PUT', signal: AbortSignal.timeout(15000) });
-          if (!res.ok) throw new Error(res.status);
-          savedAs = next;
-          if (!onServer) history.replaceState(null, '', `/${listId}/configure`);
-          onServer = true;
-        }
-      } catch {
-        saveFailed = true;
-      }
+    // `finally` always runs later, also when there was nothing to send. Clearing `saving` inside sendSettings would
+    // then happen before it is set here, and no later change would be saved.
+    saving ??= sendSettings().finally(() => {
       saving = undefined;
       unsaved = false;
       renderBar();
-      return !saveFailed;
-    })();
+    });
     return saving;
   }
 
@@ -332,7 +337,8 @@
   function renderBar() {
     $('bar').inert = unsaved; // a link used before the save is done would install something else
     const count = picks.size === 1 ? '1 title picked' : `${picks.size} titles picked`;
-    $('count').textContent = saveFailed ? 'Not saved. Check your connection and change something to try again.'
+    $('count').textContent = unsaved ? `${count} · Saving…`
+      : saveFailed ? 'Not saved. Check your connection and change something to try again.'
       : count + (onServer ? ' · Saved' : '');
     const url = manifestUrl();
     $('install').href = url.replace(/^https?:/, 'stremio:');
