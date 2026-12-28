@@ -56,7 +56,8 @@
   }
   .notice[hidden] { display: none; }
   .notice p { margin: 0; color: var(--text); }
-  .bar[inert] .button { opacity: .5; }
+  .bar .button[inert] { opacity: .5; }
+  .button[hidden] { display: none; }
   details { margin-top: 2rem; padding: .8rem 1rem; border: 1px solid var(--line); border-radius: .6rem; }
   summary { cursor: pointer; font-weight: 600; }
   details p, details ol { margin: .8rem 0 0; color: var(--muted); max-width: 42rem; }
@@ -176,6 +177,7 @@
 
 <div class="bar" id="bar"><div>
   <output id="count"></output>
+  <button class="button" id="save" type="button">Save now</button>
   <button class="button" id="copy" type="button">Copy link</button>
   <a class="button" id="web" target="_blank" rel="noopener">Stremio Web</a>
   <a class="button primary" id="install">Install in Stremio</a>
@@ -276,6 +278,7 @@
   let saving;
   let saveFailed = false;
   let unsaved = false;
+  let resend = false; // "Save now" also sends settings that the server should have already
 
   const listName = () => $('name').value.trim() || 'For you';
 
@@ -299,7 +302,8 @@
     saveFailed = false;
     try {
       // Changes made while a save is running go out with the next round.
-      while (savedAs !== settings()) {
+      while (resend || savedAs !== settings()) {
+        resend = false;
         const next = settings();
         const res = await fetch(`/${listId}/config/${next}`, { method: 'PUT', signal: AbortSignal.timeout(15000) });
         if (!res.ok) throw new Error(res.status);
@@ -335,10 +339,11 @@
   }
 
   function renderBar() {
-    $('bar').inert = unsaved; // a link used before the save is done would install something else
+    // A link used before the save is done would install something else.
+    for (const id of ['copy', 'web', 'install']) $(id).inert = unsaved;
     const count = picks.size === 1 ? '1 title picked' : `${picks.size} titles picked`;
     $('count').textContent = unsaved ? `${count} · Saving…`
-      : saveFailed ? 'Not saved. Check your connection and change something to try again.'
+      : saveFailed ? 'Not saved. Check your connection, then select “Save now”.'
       : count + (onServer ? ' · Saved' : '');
     const url = manifestUrl();
     $('install').href = url.replace(/^https?:/, 'stremio:');
@@ -412,6 +417,14 @@
 
   for (const input of document.querySelectorAll('[name=detail], #add')) input.onchange = () => changed();
   $('name').oninput = () => changed(500);
+
+  $('save').hidden = !canSave;
+  $('save').onclick = () => {
+    clearTimeout(saveTimer);
+    resend = unsaved = true;
+    renderBar();
+    save();
+  };
 
   $('copy').onclick = async () => {
     try {
