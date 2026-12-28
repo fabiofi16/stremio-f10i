@@ -33,8 +33,10 @@ const toMeta = (item) => ({
   type: item.type,
   name: item.title,
   poster: item.poster ?? `https://images.metahub.space/poster/small/${item.imdb}/img`,
-  releaseInfo: item.year ? String(item.year) : undefined,
+  releaseInfo: item.years,
+  imdbRating: item.imdbRating,
   description: [
+    [item.imdbRating && `IMDb ${item.imdbRating}`, item.years].filter(Boolean).join(' · '),
     item.because?.length && `Because you like ${item.because.join(', ')}.`,
     item.overview,
   ].filter(Boolean).join('\n\n') || undefined,
@@ -46,7 +48,7 @@ export function buildManifest(config, saved = false) {
   const rows = TYPES.filter((type) => saved || config[type].length);
   return {
     id: 'io.f10i.recommendations',
-    version: '0.3.0',
+    version: '0.4.0',
     name: config.name || 'Similar & For You',
     description:
       'Shows similar titles on every movie and series page, and recommends new ones from the titles you like. ' +
@@ -116,8 +118,8 @@ export function createAddon({ recommender, cinemeta, lists }) {
     result.push(...edit);
     if (config.detail !== 'link') {
       result.push(...items.map((item) => ({
-        name: item.year ? `${item.title} (${item.year})` : item.title,
-        description: item.rating ? `Similar · ★ ${item.rating.toFixed(1)}` : 'Similar',
+        name: item.years ? `${item.title} (${item.years})` : item.title,
+        description: item.imdbRating ? `Similar · IMDb ${item.imdbRating}` : 'Similar',
         externalUrl: link(`/detail/${type}/${item.imdb}`),
       })));
     }
@@ -157,7 +159,8 @@ export function createAddon({ recommender, cinemeta, lists }) {
     }
     if (id === 'for-you') {
       const likes = TYPES.flatMap((t) => config[t].map((imdb) => ({ type: t, imdb })));
-      const items = likes.length ? await recommender.forLikes(likes, type, FOR_YOU_SIZE, config.hide[type]) : [];
+      const watched = saved && likes.length ? await lists.getWatched(key) : [];
+      const items = likes.length ? await recommender.forLikes(likes, type, FOR_YOU_SIZE, config.hide[type], watched) : [];
       return json({ metas: items.map(toMeta) }, saved ? CACHE_SAVED_ROW : CACHE);
     }
     if (id === SIMILAR) {

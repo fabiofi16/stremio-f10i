@@ -2,12 +2,17 @@ import { readFile } from 'node:fs/promises';
 import { getJson } from './http.js';
 import { createAddon } from './addon.js';
 import { createCinemeta } from './cinemeta.js';
-import { decodeConfig, moveTitle, placeOf } from './config.js';
+import { TYPES, decodeConfig, moveTitle, placeOf } from './config.js';
 import { createLists, isListId } from './lists.js';
+import { createMatcher } from './match.js';
 import { createRecommender } from './recommend.js';
 import { createTmdb } from './sources/tmdb.js';
 import { createTrakt } from './sources/trakt.js';
 import { createSimkl } from './sources/simkl.js';
+
+const MAX_BODY = 200_000;
+const MAX_LOOKUPS = 40; // titles in one request of the Netflix import
+const MAX_WATCHED = 10_000;
 
 /** The addon's public address, or undefined to use whatever address a request came in on. */
 export function publicUrlOf(env) {
@@ -17,6 +22,37 @@ export function publicUrlOf(env) {
     return `https://${env.VERCEL_PROJECT_PRODUCTION_URL}`;
   }
   return undefined;
+}
+
+const jsonAnswer = (status, body) => ({
+  status,
+  headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+  body: JSON.stringify(body),
+});
+
+/** Something is wrong with the request itself, and not with this server or a service behind it. */
+class BadRequest extends Error {}
+
+/** Reads a JSON request. */
+async function readJson(req) {
+  // Vercel may have read the request already. It then offers the parsed body here.
+  let { body } = req;
+  if (body === undefined) {
+    const chunks = [];
+    let size = 0;
+    for await (const chunk of req) {
+      size += chunk.length;
+      if (size > MAX_BODY) throw new BadRequest('The request is too long');
+      chunks.push(chunk);
+    }
+    body = Buffer.concat(chunks);
+  }
+  if (typeof body !== 'string' && !Buffer.isBuffer(body)) return body;
+  try {
+    return JSON.parse(body.toString());
+  } catch {
+    throw new BadRequest('The request is not JSON');
+  }
 }
 
 /** Answers with a video, or the part of it that the player asks for. */
@@ -48,6 +84,8 @@ export async function createApp(env) {
   const publicUrl = publicUrlOf(env);
   const cinemeta = createCinemeta(getJson);
   const lists = createLists(env);
+  const matcher = tmdb && createMatcher(tmdb);
+  const netflixScript = await readFile(new URL('../public/netflix.js', import.meta.url), 'utf8');
   const handle = createAddon({ recommender: createRecommender({ sources, tmdb, cinemeta }), cinemeta, lists });
   const template = await readFile(new URL('../public/configure.html', import.meta.url), 'utf8');
   const readVideo = (name) => readFile(new URL(`../public/${name}`, import.meta.url));
@@ -57,7 +95,8 @@ export async function createApp(env) {
   const savedVideos = { movie: await readVideo('saved-movie.mp4'), series: await readVideo('saved-series.mp4') };
   const configurePage = template
     .replace('data-base-url=""', () => `data-base-url="${publicUrl ?? ''}"`)
-    .replace('data-lists=""', () => `data-lists="${lists ? 'on' : ''}"`);
+    .replace('data-lists=""', () => `data-lists="${lists ? 'on' : ''}"`)
+    .replace('data-import=""', () => `data-import="${matcher ? 'on' : ''}"`);
 
   function baseUrlOf(req) {
     if (publicUrl) return publicUrl;
@@ -72,23 +111,46 @@ export async function createApp(env) {
   async function listApi(method, path) {
     const [, id, encoded] = path.match(/^\/([\w-]+)\/config(?:\.json|\/([\w-]+))$/) ?? [];
     if (!lists || !isListId(id) || method !== (encoded ? 'PUT' : 'GET')) return null;
-    const answer = (status, body) => ({
-      status,
-      headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
-      body: JSON.stringify(body),
-    });
     if (!encoded) {
       const config = await lists.get(id);
-      return config ? answer(200, config) : answer(404, { error: 'This list does not exist' });
+      return config ? jsonAnswer(200, config) : jsonAnswer(404, { error: 'This list does not exist' });
     }
     let config;
     try {
       config = decodeConfig(encoded);
     } catch (error) {
-      return answer(400, { error: error.message });
+      return jsonAnswer(400, { error: error.message });
     }
     await lists.set(id, config);
-    return answer(200, config);
+    return jsonAnswer(200, config);
+  }
+
+  /**
+   * What the Netflix import on the settings page needs: POST /import/match and POST /import/imdb look titles up (see
+   * match.js), and GET and PUT /{id}/watched.json read and save the watched titles of a list.
+   */
+  async function importApi(req, path) {
+    const [, lookup] = path.match(/^\/import\/(match|imdb)$/) ?? [];
+    const [, id] = path.match(/^\/([\w-]+)\/watched\.json$/) ?? [];
+    if (lookup && matcher && req.method === 'POST') {
+      const { items, language } = (await readJson(req)) ?? {};
+      const isText = (value) => typeof value === 'string' && value.length > 0 && value.length <= 300;
+      const isValid = lookup === 'match'
+        ? (i) => isText(i?.title) && (i.type === undefined || TYPES.includes(i.type)) && (i.show === undefined || isText(i.show))
+        : (i) => TYPES.includes(i?.type) && Number.isSafeInteger(i.tmdb);
+      if (!Array.isArray(items) || items.length > MAX_LOOKUPS || !items.every(isValid)) throw new BadRequest('Unknown titles');
+      if (lookup === 'imdb') return jsonAnswer(200, await matcher.imdbIds(items));
+      return jsonAnswer(200, await matcher.match(items, /^[a-z]{2}$/.test(language) ? language : undefined));
+    }
+    if (!lists || !isListId(id)) return null;
+    if (req.method === 'GET') return jsonAnswer(200, await lists.getWatched(id));
+    if (req.method !== 'PUT') return null;
+    const titles = await readJson(req);
+    if (!Array.isArray(titles) || titles.length > MAX_WATCHED || !titles.every((t) => /^[ms]\d{1,9}$/.test(t))) {
+      throw new BadRequest('Unknown titles');
+    }
+    await lists.setWatched(id, titles);
+    return jsonAnswer(200, { saved: titles.length });
   }
 
   /**
@@ -124,8 +186,11 @@ export async function createApp(env) {
     if (/^\/(?:[\w-]+\/)?configure\/?$/.test(path)) {
       return { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' }, body: configurePage };
     }
+    if (path === '/netflix.js') {
+      return { status: 200, headers: { 'content-type': 'text/javascript; charset=utf-8' }, body: netflixScript };
+    }
     const { origin, 'user-agent': userAgent } = req.headers;
-    const answer = (await listApi(req.method, path)) ?? (await tvChange(req, path))
+    const answer = (await listApi(req.method, path)) ?? (await tvChange(req, path)) ?? (await importApi(req, path))
       ?? await handle({ path, baseUrl: baseUrlOf(req), origin, userAgent });
     return answer ?? { status: 404, headers: { 'content-type': 'text/plain' }, body: 'Not found' };
   }
@@ -135,8 +200,12 @@ export async function createApp(env) {
     try {
       answer = await respond(req);
     } catch (error) {
-      console.error(`${req.url}: ${error.message}`);
-      answer = { status: 502, headers: { 'cache-control': 'no-store' }, body: '' };
+      if (error instanceof BadRequest) {
+        answer = jsonAnswer(400, { error: error.message });
+      } else {
+        console.error(`${req.url}: ${error.message}`);
+        answer = { status: 502, headers: { 'cache-control': 'no-store' }, body: '' };
+      }
     }
     res.writeHead(answer.status, { 'access-control-allow-origin': '*', ...answer.headers });
     res.end(answer.body);

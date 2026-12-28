@@ -1,15 +1,18 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
+import { Readable } from 'node:stream';
 import { createApp, publicUrlOf } from '../src/app.js';
 import { encodeConfig } from '../src/config.js';
 
 const KEYS = { TMDB_API_KEY: 'test' };
 
-async function request(env, url, { method = 'GET', headers = { host: 'addon.test' } } = {}) {
+async function request(env, url, { method = 'GET', headers = { host: 'addon.test' }, body, parsed } = {}) {
   const { onRequest } = await createApp({ ...KEYS, ...env });
   const answer = {};
-  await onRequest({ method, url, headers }, {
+  // Vercel offers a request that it has read already as `body`.
+  const req = Object.assign(Readable.from(body === undefined ? [] : [Buffer.from(body)]), { method, url, headers }, parsed && { body: parsed });
+  await onRequest(req, {
     writeHead: (status, head) => Object.assign(answer, { status, headers: head }),
     end: (body) => { answer.body = body; },
   });
@@ -52,6 +55,7 @@ async function fakeRedis(t) {
       return res.writeHead(401).end(JSON.stringify({ error: 'WRONGPASS' }));
     }
     if (command === 'SET') data.set(key, value);
+    if (command === 'DEL') data.delete(key);
     return res.end(JSON.stringify({ result: command === 'SET' ? 'OK' : data.get(key) ?? null }));
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -122,6 +126,38 @@ test('players can ask for a part of the video', async (t) => {
   assert.equal((await part(`bytes=10-${total + 50}`)).headers['content-range'], `bytes 10-${total - 1}/${total}`);
   assert.equal((await part(`bytes=${total}-`)).status, 416);
   assert.equal((await part('bytes=-5')).status, 200, 'other forms get the whole video');
+});
+
+test('watched titles are saved next to a list', async (t) => {
+  const env = await fakeRedis(t);
+  const url = `/list-${'a'.repeat(22)}/watched.json`;
+  const read = async () => JSON.parse((await request(env, url)).body);
+  const put = (body, more) => request(env, url, { method: 'PUT', body, ...more });
+  assert.deepEqual(await read(), []);
+  assert.equal((await put('["m27205","s1396"]')).status, 200);
+  assert.deepEqual(await read(), ['m27205', 's1396']);
+  assert.equal((await put(undefined, { parsed: ['m1'] })).status, 200);
+  assert.deepEqual(await read(), ['m1']);
+  for (const bad of ['', '{', '{}', '["x1"]', '[1]', `["${'m'.repeat(200_001)}"]`]) assert.equal((await put(bad)).status, 400);
+  assert.deepEqual(await read(), ['m1'], 'a bad request changes nothing');
+  await put('[]');
+  assert.deepEqual(await read(), []);
+  assert.equal((await request({}, url)).status, 404);
+});
+
+test('the Netflix import is only there with TMDB, and checks what it gets', async () => {
+  assert.match((await request({}, '/configure')).body, /data-import="on"/);
+  const withoutTmdb = { TMDB_API_KEY: '', SIMKL_CLIENT_ID: 'x' };
+  assert.match((await request(withoutTmdb, '/configure')).body, /data-import=""/);
+  const post = (env, path, body) => request(env, path, { method: 'POST', body: JSON.stringify(body) });
+  assert.equal((await post(withoutTmdb, '/import/match', { items: [] })).status, 404);
+  assert.deepEqual(JSON.parse((await post({}, '/import/match', { items: [] })).body), []);
+  const items = [{ title: '' }, { title: 'x'.repeat(301) }, { title: 'x', type: 'person' }, { title: 'x', show: 5 }, null];
+  for (const item of items) assert.equal((await post({}, '/import/match', { items: [item] })).status, 400);
+  assert.equal((await post({}, '/import/match', { items: Array(41).fill({ title: 'x' }) })).status, 400);
+  assert.equal((await post({}, '/import/imdb', { items: [{ type: 'movie', tmdb: '1/../2' }] })).status, 400);
+  assert.equal((await post({}, '/import/match', null)).status, 400);
+  assert.match((await request({}, '/netflix.js')).headers['content-type'], /javascript/);
 });
 
 test('without a database, lists are not offered', async () => {

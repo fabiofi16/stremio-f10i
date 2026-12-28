@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createAddon } from '../src/addon.js';
-import { createCinemeta } from '../src/cinemeta.js';
+import { createCinemeta, yearsOf } from '../src/cinemeta.js';
 import { decodeConfig, encodeConfig } from '../src/config.js';
 import { createRecommender } from '../src/recommend.js';
 
@@ -10,7 +10,7 @@ const names = { tt1: 'Liked One', tt2: 'Liked Two', [INCEPTION]: 'Inception' };
 
 const item = (n, extra = {}) => ({ type: 'movie', imdb: `tt${n}`, title: `Movie ${n}`, year: 2000, ...extra });
 
-function setup(lists, { tmdb, saved } = {}) {
+function setup(lists, { tmdb, saved, details = {} } = {}) {
   const calls = [];
   const source = {
     name: 'Fake',
@@ -21,7 +21,7 @@ function setup(lists, { tmdb, saved } = {}) {
     },
   };
   const cinemeta = {
-    title: async ({ imdb }) => names[imdb],
+    details: async ({ imdb }) => ({ name: names[imdb], ...details[imdb] }),
     find: async (type, query) => (type === 'movie' && query.toLowerCase() === 'inception' ? { type, imdb: INCEPTION } : undefined),
   };
   const recommender = createRecommender({ sources: [source], tmdb, cinemeta, log: () => {} });
@@ -44,11 +44,12 @@ test('manifest only has "For you" rows for types with liked titles', async () =>
 });
 
 test('the detail page lists similar titles and links to the full grid', async () => {
-  const { get } = setup({ [INCEPTION]: [item(10, { rating: 8.44 }), item(11)] });
+  const details = { tt10: { imdbRating: '8.4', years: '2001' } };
+  const { get } = setup({ [INCEPTION]: [item(10, { rating: 7 }), item(11)] }, { details });
   const path = withConfig({}, `stream/movie/${INCEPTION}.json`);
   const { body, headers } = await get(path);
   assert.deepEqual(body.streams.map((s) => [s.name, s.description]),
-    [['Show similar movies', 'Opens the full list'], ['Movie 10 (2000)', 'Similar · ★ 8.4'], ['Movie 11 (2000)', 'Similar']]);
+    [['Show similar movies', 'Opens the full list'], ['Movie 10 (2001)', 'Similar · IMDb 8.4'], ['Movie 11 (2000)', 'Similar']]);
   assert.equal(body.streams[1].externalUrl, 'stremio:///detail/movie/tt10');
   const manifest = encodeURIComponent(`https://addon.test${path.split('/stream')[0]}/manifest.json`);
   assert.equal(body.streams[0].externalUrl, `stremio:///discover/${manifest}/movie/Similar?search=${INCEPTION}`);
@@ -135,14 +136,18 @@ test('on a TV, a saved list gets entries that play instead of links', async () =
 test('a saved list can change behind the same link', async () => {
   const id = `list-${'a'.repeat(22)}`;
   const store = new Map([[id, decodeConfig(encodeConfig({ name: 'Sci-Fi' }))]]);
-  const { get } = setup({ tt1: [item(10)] }, { saved: { get: async (key) => store.get(key) ?? null } });
+  const watched = [];
+  const saved = { get: async (key) => store.get(key) ?? null, getWatched: async () => watched };
+  const { get } = setup({ tt1: [item(10, { tmdb: 5 }), item(11, { tmdb: 6 })] }, { saved });
   const { body, headers } = await get(`/${id}/manifest.json`);
   assert.deepEqual(body.catalogs.slice(0, 2).map((c) => `${c.type}/${c.name}`), ['movie/Sci-Fi', 'series/Sci-Fi']);
   assert.equal(headers['cache-control'], 'no-store');
   const row = async () => (await get(`/${id}/catalog/movie/for-you.json`)).body.metas.map((m) => m.id);
   assert.deepEqual(await row(), []);
   store.get(id).movie.push('tt1');
-  assert.deepEqual(await row(), ['tt10']);
+  assert.deepEqual(await row(), ['tt10', 'tt11']);
+  watched.push('m5', 's6');
+  assert.deepEqual(await row(), ['tt11'], 'watched titles stay out, and series 6 is not movie 6');
   assert.equal((await get(`/list-${'b'.repeat(22)}/manifest.json`)).status, 404);
   // A page must show "In Sci-Fi" right after adding, so only the slower rows may be cached, and only by a CDN.
   assert.equal((await get(`/${id}/stream/movie/tt1.json`)).headers['cache-control'], 'no-store');
@@ -168,7 +173,7 @@ test('"For you" prefers shared suggestions, hides liked titles and says why', as
   const { get } = setup({ tt1: [item(2), item(10), item(12)], tt2: [item(1), item(11), item(12)] });
   const { body } = await get(withConfig({ movie: ['tt1', 'tt2'] }, 'catalog/movie/for-you.json'));
   assert.equal(body.metas[0].id, 'tt12');
-  assert.equal(body.metas[0].description, 'Because you like Liked One, Liked Two.');
+  assert.equal(body.metas[0].description, '2000\n\nBecause you like Liked One, Liked Two.');
   assert.deepEqual(body.metas.map((m) => m.id).sort(), ['tt10', 'tt11', 'tt12']);
 });
 
@@ -204,6 +209,35 @@ test('bad requests are rejected', async () => {
   assert.equal((await get(withConfig({ hide: { movie: Array.from({ length: 101 }, (_, i) => `tt${i}`) } }, 'manifest.json'))).status, 400);
   assert.deepEqual((await get('/stream/movie/kitsu%3A1.json')).body.streams, []);
   assert.equal(await handle({ path: '/other', baseUrl: '' }), null);
+});
+
+test('rows show the IMDb rating and the years, and do without when Cinemeta fails', async () => {
+  const lists = { tt1: [item(10, { rating: 5, overview: 'A story.' }), item(11, { year: undefined })] };
+  const details = { tt10: { imdbRating: '8.8', years: '2008–2013' } };
+  const row = async (options) => (await setup(lists, options).get(withConfig({ movie: ['tt1'] }, 'catalog/movie/for-you.json'))).body.metas;
+  const [first, second] = await row({ details });
+  assert.deepEqual([first.imdbRating, first.releaseInfo], ['8.8', '2008–2013']);
+  assert.equal(first.description, 'IMDb 8.8 · 2008–2013\n\nBecause you like Liked One.\n\nA story.');
+  assert.equal(second.description, 'Because you like Liked One.');
+
+  const recommender = createRecommender({
+    sources: [{ name: 'Fake', recommend: async () => lists.tt1 }],
+    cinemeta: { details: async () => { throw new Error('down'); } },
+  });
+  assert.deepEqual((await recommender.similar({ type: 'movie', imdb: 'tt1' }, 5)).map((i) => [i.years, i.imdbRating]),
+    [['2000', undefined], [undefined, undefined]]);
+});
+
+test('a series shows the years of its first and last episode', () => {
+  const now = Date.UTC(2026, 5, 1);
+  const videos = (...dates) => dates.map((released) => ({ season: 1, released }));
+  assert.equal(yearsOf({ releaseInfo: '2010' }, now), '2010');
+  assert.equal(yearsOf({ releaseInfo: '2008–2013' }, now), '2008–2013');
+  assert.equal(yearsOf({ releaseInfo: '1989–', videos: videos('1989-12-17', '2025-03-01', '2027-01-01') }, now), '1989–2025', 'not out yet');
+  assert.equal(yearsOf({ releaseInfo: '2026-', videos: videos('2026-01-05') }, now), '2026');
+  assert.equal(yearsOf({ releaseInfo: '2020–', videos: [...videos('2021-01-01'), { season: 0, released: '2024-01-01' }] }, now), '2020–2021', 'no specials');
+  assert.equal(yearsOf({ releaseInfo: '2020–' }, now), '2020');
+  assert.equal(yearsOf({}, now), undefined);
 });
 
 test('Cinemeta lookup needs a real title match', async () => {

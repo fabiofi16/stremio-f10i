@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en" data-base-url="" data-lists="">
+<html lang="en" data-base-url="" data-lists="" data-import="">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -57,6 +57,21 @@
   .notice[hidden] { display: none; }
   .notice p { margin: 0; color: var(--text); }
   .bar[inert] .button { opacity: .5; }
+  details { margin-top: 2rem; padding: .8rem 1rem; border: 1px solid var(--line); border-radius: .6rem; }
+  summary { cursor: pointer; font-weight: 600; }
+  details p, details ol { margin: .8rem 0 0; color: var(--muted); max-width: 42rem; }
+  details ol { padding-left: 1.4rem; }
+  details li { margin-bottom: .5rem; }
+  details .row { display: flex; flex-wrap: wrap; gap: .8rem; align-items: center; margin-top: 1rem; }
+  .row[hidden], label[hidden] { display: none; }
+  select { padding: .5rem; font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: .4rem; }
+  input[type=file] { max-width: 100%; font: inherit; color: var(--muted); }
+  input::file-selector-button {
+    margin-right: .8rem; padding: .5rem .9rem; font: inherit; color: var(--text);
+    background: none; border: 1px solid var(--line); border-radius: .6rem; cursor: pointer;
+  }
+  .button:disabled { opacity: .5; cursor: default; }
+  #netflix-status { color: var(--text); }
   #rename-hint { margin-top: .6rem; }
   #another { margin-top: 1.5rem; }
   footer { margin-top: 3rem; font-size: .8125rem; color: var(--muted); }
@@ -91,6 +106,34 @@
   <p>This becomes the row title in Stremio. Make one list per genre or mood, name each one, and install them all.</p>
   <input id="name" type="text" maxlength="40" placeholder="For you" autocomplete="off">
   <p id="rename-hint" hidden>If you rename a list, remove it in Stremio and install it again to see the new name there.</p>
+
+  <details id="netflix" hidden>
+    <summary>Start with your Netflix history and likes</summary>
+    <p>A one-time import. Titles you gave a thumbs up become picks, and a thumbs down hides a title. If there are only
+      a few, your most watched series and newest movies fill up the picks.<span id="netflix-watched-hint"> Everything
+      you have watched stays out of this list’s “For you” rows.</span></p>
+    <ol>
+      <li><strong>Watch history, right away:</strong> open <a href="https://www.netflix.com/viewingactivity" target="_blank"
+        rel="noopener">netflix.com/viewingactivity</a> in a browser, choose your profile and select “Download all” at the
+        bottom of the page.</li>
+      <li><strong>Likes, optional:</strong> Netflix only includes them in the full copy of your data. Request it at
+        <a href="https://www.netflix.com/account/getmyinfo" target="_blank" rel="noopener">netflix.com/account/getmyinfo</a>.
+        It can take Netflix days to prepare. Then unzip it and use <em>Ratings.csv</em> and <em>ViewingActivity.csv</em>.
+        You can also add these later.</li>
+      <li>Choose the files here, one or several.</li>
+    </ol>
+    <div class="row"><input id="netflix-files" type="file" accept=".csv,text/csv" multiple aria-label="Netflix files"></div>
+    <div class="row">
+      <label id="netflix-profile-row" hidden>Profile <select id="netflix-profile"></select></label>
+      <button id="netflix-start" class="button" type="button" disabled>Import</button>
+    </div>
+    <p id="netflix-status" role="status" hidden></p>
+    <p>The files stay on this device. Only the titles in them are sent to this addon and to TMDB, to recognise them.</p>
+    <div id="watched-row" class="row" hidden>
+      <span id="watched-count"></span>
+      <button id="watched-forget" class="button" type="button">Show them again</button>
+    </div>
+  </details>
 
   <h2><label for="search">Add movies and series you like</label></h2>
   <p>Five to ten of each works well. Movie picks fill the movie row and series picks fill the series row.
@@ -409,6 +452,7 @@
       onServer = true;
       savedAs = settings();
       $('rename-hint').hidden = false;
+      getJson(`/${key}/watched.json`).then((ids) => { watched = ids; renderWatched(); }).catch(() => {});
     } else {
       notify('Installing again adds a second copy. Remove the old one in Stremio’s addon list afterwards.');
     }
@@ -417,6 +461,110 @@
       for (const target of [picks, hidden]) if (target.has(title.id)) target.set(title.id, meta);
     })).then(render);
   }
+
+  // Netflix import. netflix.js reads the files here in the browser, and the server only looks up the titles.
+  const LOOKUPS = 40; // titles per request, which is the most the server takes
+  let netflixFiles = [];
+  let watched = []; // ids like "m27205", which stay out of the rows of a saved list
+
+  const sendJson = async (url, body, method = 'POST') => {
+    const res = await fetch(url, {
+      method, body: JSON.stringify(body), headers: { 'content-type': 'application/json' }, signal: AbortSignal.timeout(30000),
+    });
+    if (!res.ok) throw new Error(res.status);
+    return res.json();
+  };
+
+  function sayNetflix(text) {
+    $('netflix-status').textContent = text;
+    $('netflix-status').hidden = !text;
+  }
+
+  function renderWatched() {
+    $('watched-row').hidden = !watched.length;
+    $('watched-count').textContent = watched.length === 1 ? '1 watched title stays out of the rows.' : `${watched.length} watched titles stay out of the rows.`;
+  }
+
+  async function saveWatched(ids) {
+    await sendJson(`/${listId}/watched.json`, ids, 'PUT');
+    watched = ids;
+    renderWatched();
+  }
+
+  /** Sends items in portions and returns all answers. Tries a failed portion once more. */
+  async function lookUp(what, items, extra, onProgress) {
+    const answers = [];
+    for (let i = 0; i < items.length; i += LOOKUPS) {
+      onProgress?.(i);
+      const body = { ...extra, items: items.slice(i, i + LOOKUPS) };
+      answers.push(...await sendJson(`/import/${what}`, body).catch(() => sendJson(`/import/${what}`, body)));
+    }
+    return answers;
+  }
+
+  $('netflix-files').onchange = async () => {
+    const chosen = [...$('netflix-files').files];
+    const { readExport, profilesOf } = await import('/netflix.js');
+    const read = await Promise.all(chosen.map(async (file) => readExport(await file.text())));
+    const unknown = chosen.filter((_, i) => !read[i]).map((file) => file.name);
+    netflixFiles = read.filter(Boolean);
+    const profiles = profilesOf(netflixFiles);
+    $('netflix-profile').replaceChildren(...profiles.map((name) => new Option(name)));
+    $('netflix-profile-row').hidden = profiles.length < 2;
+    $('netflix-start').disabled = !netflixFiles.length;
+    sayNetflix(unknown.length ? `This does not look like a watch history or ratings from Netflix: ${unknown.join(', ')}.` : '');
+  };
+
+  $('netflix-start').onclick = async () => {
+    const before = { picks: new Map(picks), hidden: new Map(hidden), watched };
+    $('netflix-start').disabled = $('netflix-files').disabled = true;
+    try {
+      const { collect, learn } = await import('/netflix.js');
+      const { entries, language = navigator.language.slice(0, 2) } = collect(netflixFiles, $('netflix-profile').value);
+      const matches = await lookUp('match', entries.map(({ title, type, show }) => ({ title, type, show })), { language },
+        (done) => sayNetflix(`Looking up your titles: ${done} of ${entries.length}…`));
+      const { likes, hide, ids } = learn(entries.map((entry, i) => [entry, matches[i]]));
+      sayNetflix('Almost done…');
+      const chosen = [...likes, ...hide];
+      const imdb = await lookUp('imdb', chosen.map(({ type, tmdb }) => ({ type, tmdb })));
+      const added = { movie: 0, series: 0, hidden: 0 };
+      chosen.forEach(({ type, title, year }, i) => {
+        const id = imdb[i];
+        const target = i < likes.length ? picks : hidden;
+        // A thumbs down also beats a pick, which may come from an earlier import of only the watch history.
+        if (!id || hidden.has(id) || (target === picks && picks.has(id))) return;
+        if (place({ id, type, name: title, releaseInfo: year }, target, true)) return; // the list is full
+        added[target === picks ? type : 'hidden'] += 1;
+      });
+      changed();
+      clearTimeout(saveTimer);
+      if (!(await save())) throw new Error('not saved');
+      if (canSave) await saveWatched([...new Set([...watched, ...ids])].slice(0, 10000));
+      const missed = matches.filter((m) => !m).length;
+      sayNetflix([
+        `Done. New picks: ${added.movie + added.series} (movies: ${added.movie}, series: ${added.series}). `,
+        added.hidden ? `Newly hidden: ${added.hidden}. ` : '',
+        'Have a look at them below and remove what does not fit.',
+        missed ? ` Not recognised: ${missed} of ${entries.length} titles.` : '',
+      ].join(''));
+      notify('Your Netflix titles were imported.', 'Undo', async () => {
+        for (const [target, old] of [[picks, before.picks], [hidden, before.hidden]]) {
+          target.clear();
+          for (const [id, meta] of old) target.set(id, meta);
+        }
+        changed();
+        sayNetflix('');
+        const undone = await (canSave ? saveWatched(before.watched).then(() => true, () => false) : true);
+        notify(undone ? 'The import was undone.' : 'Your picks are back, but the watched titles could not be changed. Use “Show them again”.');
+      });
+    } catch {
+      sayNetflix('The import did not finish. Check your connection and select “Import” to try again.');
+    }
+    $('netflix-start').disabled = $('netflix-files').disabled = false;
+  };
+
+  $('watched-forget').onclick = () => saveWatched([])
+    .catch(() => sayNetflix('That was not saved. Try again in a moment.'));
 
   // Opened from an "Add to ..." or "Hide from ..." entry in Stremio.
   async function changeFromLink(target, text) {
@@ -445,6 +593,8 @@
     await change(true);
   }
 
+  $('netflix').hidden = document.documentElement.dataset.import !== 'on';
+  $('netflix-watched-hint').hidden = !canSave;
   const query = new URLSearchParams(location.search);
   if (query.has('another')) document.querySelector('[name=detail][value=off]').checked = true;
   $('editor').hidden = $('bar').hidden = true;

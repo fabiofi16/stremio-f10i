@@ -4,11 +4,12 @@ Recommends movies and series in three places:
 
 - **On every movie and series page** – a list of similar titles, plus "Show similar movies", which opens
   them all as a poster grid.
-- **On the home screen** – "For you" rows, built from the titles you like. Each pick says why it is there.
+- **On the home screen** – "For you" rows, built from the titles you like. Each pick shows its IMDb rating, its
+  year (for a series, those of its first and last episode) and why it is there.
 - **In search** – type `like Inception` or `similar to Breaking Bad`.
 
 You can make several lists, for example one per genre, each with its own name and rows. Titles you dislike can be
-hidden from a list.
+hidden from a list. To get going quickly, import your Netflix history and likes.
 
 ## Run it
 
@@ -81,6 +82,25 @@ never sent to clients. Anyone who has the install link of a list can also change
 - With a database, a change shows up the second time you open the home screen. To change a list's *name* in
   Stremio, remove it there and install it again.
 
+### Start with your Netflix history and likes
+
+`/configure` can read these files from Netflix, in any combination and more than once:
+
+| File | Where from | What it gives |
+| --- | --- | --- |
+| `NetflixViewingHistory.csv` | [Viewing activity](https://www.netflix.com/viewingactivity) of a profile, "Download all". Right away. | What you watched |
+| `ViewingActivity.csv` | A [copy of your data](https://www.netflix.com/account/getmyinfo), which Netflix has to prepare first | The same with durations, so stopped movies do not count |
+| `Ratings.csv` | The same copy | Your thumbs up and down |
+
+- A thumbs up becomes a pick (at most 15 movies and 15 series), and a thumbs down hides the title. With fewer than 8
+  of a type, the newest movies or the series with the most episodes fill up the picks.
+- Everything you watched stays out of the "For you" rows. This needs the
+  [database](#let-lists-change-without-installing-again), and counts for the list you import into.
+- It is a one-time copy. What you watch on Netflix later is not added by itself.
+- The import needs `TMDB_API_KEY`. Your browser reads the files and only sends the titles in them, to this addon and
+  from there to TMDB. With a database, the TMDB numbers of the titles are saved next to the list.
+- It was tested with sample files in English and German that follow Netflix's format, not with a real export.
+
 ### On a TV
 
 TV apps cannot open links, so on Samsung, LG and other smart TVs "Add to" and "Hide from" are short videos instead.
@@ -106,7 +126,9 @@ select that to undo it.
   - The Windows app (version 5) sends links to your browser, going by its source code.
   - Smart TV apps are reported not to support such links. The "For you" rows and `like …` search do not use them,
     and neither do "Add to" and "Hide from" on a saved list.
-- The addon cannot see what you have already watched. It leaves out the titles you picked and the ones you hid.
+- The addon cannot see what you watch in Stremio. It leaves out the titles you picked, the ones you hid and those from
+  a Netflix import.
+- IMDb ratings and years come from Cinemeta, Stremio's own data. A title is shown without them if that takes too long.
 - Stremio's title search can take about 15 seconds for a title nobody searched for lately. The next time it is fast.
 
 ## How it picks
@@ -135,6 +157,8 @@ npm test
 | `src/recommend.js` | Merging and ranking |
 | `src/config.js`, `src/lists.js` | A list's settings, and saving them in Redis |
 | `src/sources/` | TMDB, Trakt, Simkl |
+| `src/match.js` | Finds the titles from a Netflix import on TMDB |
+| `public/netflix.js` | Reads Netflix's files in the browser and decides what they say about your taste |
 | `public/configure.html` | Settings page |
 | `public/saved-*.mp4` | What a TV shows after "Add to" or "Hide from" |
 

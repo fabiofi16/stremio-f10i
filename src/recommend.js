@@ -1,6 +1,8 @@
 import { createCache, mapLimit } from './http.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+// How long a list waits for IMDb ratings and years. Titles that take longer are shown without them.
+const DETAILS_WAIT_MS = 2500;
 // How slowly a source's list loses value: position 30 counts half as much as the top. It is slow
 // because TMDB's order is loose - for Inception it puts Paycheck (6.2) far above The Matrix (8.3).
 const RANK_HALF = 30;
@@ -53,6 +55,8 @@ export function rank(candidates, limit) {
 export function createRecommender({ sources, tmdb, cinemeta, log = console.error }) {
   const cachedNeighbours = createCache(DAY_MS);
   const cachedIds = createCache(30 * DAY_MS);
+  const cachedDetails = createCache(DAY_MS);
+  const details = (title) => cachedDetails(`${title.type}:${title.imdb}`, () => cinemeta.details(title));
 
   /** Titles that go with one title, from all sources together: [{ item, strength }], best first. */
   const neighbours = (seed) =>
@@ -106,16 +110,28 @@ export function createRecommender({ sources, tmdb, cinemeta, log = console.error
     return found.slice(0, limit);
   }
 
+  /** Adds `imdbRating` and `years` to the titles that are going to be shown. */
+  async function withDetails(items) {
+    const late = new Promise((resolve) => { setTimeout(resolve, DETAILS_WAIT_MS).unref(); });
+    return mapLimit(items, 20, async (item) => {
+      const found = await Promise.race([details(item).catch(() => undefined), late]);
+      return { ...item, imdbRating: found?.imdbRating, years: found?.years ?? (item.year && String(item.year)) };
+    });
+  }
+
   return {
     /** Titles like one title. Ids in `hidden` are left out. */
     async similar(seed, limit, hidden = []) {
       const entries = (await neighbours(seed)).filter((n) => n.item.type === seed.type);
       const found = await withImdbIds(entries, [seed.imdb, ...hidden], limit);
-      return found.map(({ item }) => item);
+      return withDetails(found.map(({ item }) => item));
     },
 
-    /** Recommendations of one type, from everything liked. Each comes with `because`: title names. */
-    async forLikes(likes, type, limit, hidden = []) {
+    /**
+     * Recommendations of one type, from everything liked. Each comes with `because`: title names. Leaves out the
+     * IMDb ids in `hidden`, and `watched` titles, which look like "m27205" (see lists.js).
+     */
+    async forLikes(likes, type, limit, hidden = [], watched = []) {
       const perSeed = await mapLimit(likes, 5, async (seed) => {
         const [list, tmdbId] = await Promise.all([
           neighbours(seed).catch(() => null),
@@ -128,11 +144,12 @@ export function createRecommender({ sources, tmdb, cinemeta, log = console.error
       const liked = new Set(perSeed.flatMap(({ seed, tmdbId }) => [
         keyOf(seed), ...(tmdbId ? [keyOf({ type: seed.type, tmdb: tmdbId })] : []),
       ]));
+      const seen = new Set(watched);
       const candidates = new Map();
       for (const { seed, list } of perSeed) {
         for (const { item, strength } of list ?? []) {
           const key = keyOf(item);
-          if (item.type !== type || liked.has(key)) continue;
+          if (item.type !== type || liked.has(key) || seen.has(`${type[0]}${item.tmdb}`)) continue;
           const candidate = candidates.get(key) ?? { item, reasons: new Map() };
           candidate.reasons.set(seed, strength);
           candidates.set(key, candidate);
@@ -142,12 +159,12 @@ export function createRecommender({ sources, tmdb, cinemeta, log = console.error
       const ranked = rank([...candidates.values()], limit + 10 + hidden.length);
       const found = await withImdbIds(ranked, [...likes.map((l) => l.imdb), ...hidden], limit);
       const titles = new Map(await mapLimit(likes, 5, async (seed) => [
-        seed, await cachedIds(`title:${seed.imdb}`, () => cinemeta.title(seed)).catch(() => undefined),
+        seed, (await details(seed).catch(() => undefined))?.name,
       ]));
-      return found.map(({ item, reasons }) => ({
+      return withDetails(found.map(({ item, reasons }) => ({
         ...item,
         because: [...reasons].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([seed]) => titles.get(seed)).filter(Boolean),
-      }));
+      })));
     },
   };
 }

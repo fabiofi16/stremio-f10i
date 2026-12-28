@@ -1,6 +1,6 @@
 {
   "name": "stremio-f10i",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Stremio addon that recommends similar movies and series",
   "private": true,
   "type": "module",

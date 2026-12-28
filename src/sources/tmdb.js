@@ -31,6 +31,18 @@ export function createTmdb(key, getJson) {
     name: 'TMDB',
     findId,
 
+    /** Titles with this name, in any language. `language` is the one to answer in. */
+    async search({ type, title }, language = 'en') {
+      const found = await get(type ? `/search/${KIND[type]}` : '/search/multi', { query: title, language });
+      return (found?.results ?? [])
+        .map((r) => ({ kind: type ? KIND[type] : r.media_type, r }))
+        .filter(({ kind }) => Object.values(KIND).includes(kind)) // leaves out people
+        .map(({ kind, r }) => {
+          const { tmdb, title: name, year, votes } = toItem()(r);
+          return { type: kind === KIND.movie ? 'movie' : 'series', tmdb, title: name, original: r.original_title ?? r.original_name, year, votes };
+        });
+    },
+
     async imdbId({ type, tmdb }) {
       const ids = await get(`/${KIND[type]}/${tmdb}/external_ids`);
       return ids?.imdb_id || undefined;

@@ -26,6 +26,9 @@ export function createLists(env) {
     return result;
   }
 
+  // Kept apart from the settings, which travel in URLs and would get too long.
+  const watchedKey = (id) => `${id}:watched`;
+
   return {
     /** The saved settings, or null when there is no such list. */
     async get(id) {
@@ -34,6 +37,14 @@ export function createLists(env) {
     },
     async set(id, config) {
       await command('SET', id, JSON.stringify(config));
+    },
+
+    /** Titles someone has watched, as "m27205" (movie) or "s1396" (series) with the TMDB id. Kept out of the rows. */
+    async getWatched(id) {
+      return JSON.parse((await command('GET', watchedKey(id))) ?? '[]');
+    },
+    async setWatched(id, titles) {
+      await (titles.length ? command('SET', watchedKey(id), JSON.stringify(titles)) : command('DEL', watchedKey(id)));
     },
   };
 }
